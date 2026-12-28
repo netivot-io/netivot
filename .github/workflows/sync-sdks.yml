@@ -1,0 +1,40 @@
+name: Sync Polyglot SDKs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'sdks/**'
+  workflow_dispatch:
+
+jobs:
+  sync:
+    if: ${{ secrets.SYNC_SDK_TOKEN != '' }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - dir: sdks/go
+            repo: netivot-io/sdk-go
+          - dir: sdks/typescript
+            repo: netivot-io/sdk-typescript
+          - dir: sdks/php
+            repo: netivot-io/sdk-php
+          - dir: sdks/java
+            repo: netivot-io/sdk-java
+    steps:
+      - uses: actions/checkout@v4
+      - name: Mirror ${{ matrix.dir }} to ${{ matrix.repo }}
+        env:
+          GH_PAT: ${{ secrets.SYNC_SDK_TOKEN }}
+        run: |
+          git clone "https://x-access-token:${GH_PAT}@github.com/${{ matrix.repo }}.git" /tmp/sdk-target
+          rsync -av --delete --exclude='.git' --exclude='.github' "${{ matrix.dir }}/" /tmp/sdk-target/
+          cd /tmp/sdk-target
+          git config user.name "netivot-bot"
+          git config user.email "bot@netivot.io"
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(sync): mirror ${{ matrix.dir }} from netivot-io/netivot@${GITHUB_SHA::7}"
+            git push origin main
+          fi
