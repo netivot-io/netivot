@@ -34,8 +34,9 @@ class PostgresExecutionRepository(
                     INSERT INTO workflow_executions (
                         id, workflow_name, workflow_version, idempotency_key, correlation_id,
                         current_state, status, context_data, timeout_at, trace_id, tenant_id,
-                        version, created_at, updated_at, parent_execution_id, parent_state_name, continued_from_execution_id
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        version, created_at, updated_at, parent_execution_id, parent_state_name, continued_from_execution_id,
+                        definition_checksum, versioning_mode, search_attributes
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb)
                     ON CONFLICT (tenant_id, idempotency_key) DO NOTHING
                     """.trimIndent()
                 ).use { ps ->
@@ -56,6 +57,9 @@ class PostgresExecutionRepository(
                     ps.setObject(15, execution.parentExecutionId)
                     ps.setString(16, execution.parentStateName)
                     ps.setObject(17, execution.continuedFromExecutionId)
+                    ps.setString(18, execution.definitionChecksum)
+                    ps.setString(19, execution.versioningMode)
+                    ps.setString(20, json.encodeToString(JsonObject.serializer(), execution.searchAttributes))
                     ps.executeUpdate()
                 }
 
@@ -684,7 +688,14 @@ class PostgresExecutionRepository(
             parentExecutionId = getObject("parent_execution_id", UUID::class.java),
             parentStateName = getString("parent_state_name"),
             continuedFromExecutionId = runCatching { getObject("continued_from_execution_id", UUID::class.java) }.getOrNull(),
-            continuedToExecutionId = runCatching { getObject("continued_to_execution_id", UUID::class.java) }.getOrNull()
+            continuedToExecutionId = runCatching { getObject("continued_to_execution_id", UUID::class.java) }.getOrNull(),
+            definitionChecksum = runCatching { getString("definition_checksum") }.getOrNull(),
+            versioningMode = runCatching { getString("versioning_mode") }.getOrNull() ?: "PINNED",
+            searchAttributes = runCatching {
+                val rawAttrs = getString("search_attributes")
+                if (rawAttrs.isNullOrBlank()) JsonObject(emptyMap())
+                else json.decodeFromString(JsonObject.serializer(), rawAttrs)
+            }.getOrElse { JsonObject(emptyMap()) }
         )
     }
 
