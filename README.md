@@ -12,6 +12,10 @@ A lightweight, CNCF-aligned **Saga Execution Coordinator (SEC)** built with **Ko
 
 > **Why Netivot?** Run durable workflows with **guaranteed LIFO compensation** using **only 1 JAR + PostgreSQL 16**—no external workflow cluster, Cassandra, or Elasticsearch required.
 
+<p align="center">
+  <img src="docs/brand/png/netivot-concept-banner.png" alt="Netivot — Declarative Saga Orchestration Concept Banner" width="760" />
+</p>
+
 ---
 
 ## Netivot vs. Temporal vs. Camunda 8
