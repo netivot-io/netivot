@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
-import { NetivotApiError, NetivotClient } from "../src/index.js";
+import { NetivotApiError, NetivotClient, TaskWorker } from "../src/index.js";
 
 describe("NetivotClient (TypeScript SDK)", () => {
   it("retries 503 with same Idempotency-Key, propagates traceparent, and throws typed errors", async () => {
@@ -88,5 +88,48 @@ describe("NetivotClient (TypeScript SDK)", () => {
     } finally {
       server.close();
     }
+  });
+
+  it("supports updateWorkflow, queryWorkflow, and TaskWorker with heartbeat", async () => {
+    let heartbeats = 0;
+    let completed = false;
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith("/update")) {
+        return new Response(JSON.stringify({ executionId: "e1", workflowName: "w", workflowVersion: "1.0.0", idempotencyKey: "k", correlationId: "c", currentState: "DONE", status: "COMPLETED", contextData: {}, tenantId: "default", version: 2, createdAt: "", updatedAt: "" }), { status: 200 });
+      }
+      if (url.endsWith("/query")) {
+        return new Response(JSON.stringify({ executionId: "e1", currentState: "DONE", status: "COMPLETED", result: 42 }), { status: 200 });
+      }
+      if (url.endsWith("/v1/tasks/poll")) {
+        return new Response(JSON.stringify(completed ? { found: false } : { found: true, task_id: "t1", task_token: "tok1", execution_id: "e1", state_name: "S1", payload: {} }), { status: 200 });
+      }
+      if (url.endsWith("/heartbeat")) {
+        heartbeats++;
+        return new Response(JSON.stringify({ renewed: true }), { status: 200 });
+      }
+      if (url.endsWith("/complete")) {
+        completed = true;
+        return new Response(JSON.stringify({ executionId: "e1", workflowName: "w", workflowVersion: "1.0.0", idempotencyKey: "k", correlationId: "c", currentState: "DONE", status: "COMPLETED", contextData: {}, tenantId: "default", version: 3, createdAt: "", updatedAt: "" }), { status: 200 });
+      }
+      return new Response("{}", { status: 404 });
+    };
+
+    const client = new NetivotClient({ baseUrl: "http://localhost:8080", fetchFn: mockFetch });
+    const upd = await client.updateWorkflow("w", "e1", "CONFIRM", { ok: true });
+    assert.equal(upd.status, "COMPLETED");
+
+    const q = await client.queryWorkflow("w", "e1", "payload.answer");
+    assert.equal(q.result, 42);
+
+    const worker = new TaskWorker(client, { queueName: "q", workerId: "w1", leaseMs: 120, heartbeatIntervalMs: 35, pollIntervalMs: 25 }, async () => {
+      await new Promise((r) => setTimeout(r, 90));
+      return { ok: true };
+    });
+    worker.start();
+    await new Promise((r) => setTimeout(r, 180));
+    await worker.stop();
+    assert.equal(completed, true);
+    assert.ok(heartbeats >= 1);
   });
 });

@@ -289,6 +289,72 @@ export class NetivotClient {
     );
   }
 
+  async heartbeatTask(
+    taskId: string,
+    taskToken: string,
+    leaseMs = 30_000,
+    options: RequestOptions = {}
+  ): Promise<{ renewed: boolean }> {
+    const tenant = options.tenantId?.trim() || this.tenantId;
+    return this.requestJson<{ renewed: boolean }>(
+      "POST",
+      `/v1/tasks/${encodeURIComponent(taskId)}/heartbeat`,
+      { task_token: taskToken, lease_ms: leaseMs },
+      { "X-Tenant-Id": tenant },
+      options.signal
+    );
+  }
+
+  async failTask(
+    taskId: string,
+    taskToken: string,
+    errorMessage: string,
+    options: RequestOptions = {}
+  ): Promise<ExecutionSnapshot> {
+    const tenant = options.tenantId?.trim() || this.tenantId;
+    return this.requestJson<ExecutionSnapshot>(
+      "POST",
+      `/v1/tasks/${encodeURIComponent(taskId)}/fail`,
+      { task_token: taskToken, error_message: errorMessage },
+      { "X-Tenant-Id": tenant },
+      options.signal
+    );
+  }
+
+  async updateWorkflow(
+    workflowName: string,
+    executionId: string,
+    event: string,
+    data: Record<string, unknown> = {},
+    options: ResumeExecutionOptions = {}
+  ): Promise<ExecutionSnapshot> {
+    const tenant = nonBlankOrDefault(options.tenantId, this.tenantId);
+    const idem = nonBlankOrDefault(options.idempotencyKey, crypto.randomUUID());
+    return this.requestJson<ExecutionSnapshot>(
+      "POST",
+      `/v1/workflows/${encodeURIComponent(workflowName)}/executions/${encodeURIComponent(executionId)}/update`,
+      { event, data },
+      { "X-Tenant-Id": tenant, "Idempotency-Key": idem },
+      options.signal
+    );
+  }
+
+  async queryWorkflow(
+    workflowName: string,
+    executionId: string,
+    expression: string,
+    options: RequestOptions = {}
+  ): Promise<Record<string, unknown>> {
+    const tenant = options.tenantId?.trim() || this.tenantId;
+    return this.requestJson<Record<string, unknown>>(
+      "POST",
+      `/v1/workflows/${encodeURIComponent(workflowName)}/executions/${encodeURIComponent(executionId)}/query`,
+      { expression },
+      { "X-Tenant-Id": tenant },
+      options.signal
+    );
+  }
+
   private async requestJson<T>(
     method: string,
     path: string,
