@@ -45,8 +45,18 @@ jobs:
           platforms: linux/amd64,linux/arm64
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          provenance: mode=max
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Trivy vulnerability scan
+        uses: aquasecurity/trivy-action@0.29.0
+        with:
+          image-ref: ghcr.io/netivot-io/netivot@${{ steps.build.outputs.digest }}
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
 
       - name: Generate SPDX SBOM
         uses: anchore/sbom-action@v0
@@ -55,13 +65,20 @@ jobs:
           format: spdx-json
           output-file: netivot.sbom.spdx.json
 
-      - name: Install Cosign & sign image
+      - name: Install Cosign, sign image & attest SBOM
         uses: sigstore/cosign-installer@v3
-      - run: cosign sign --yes ghcr.io/netivot-io/netivot@${{ steps.build.outputs.digest }}
+      - run: |
+          cosign sign --yes ghcr.io/netivot-io/netivot@${{ steps.build.outputs.digest }}
+          cosign attest --yes --predicate netivot.sbom.spdx.json --type spdxjson ghcr.io/netivot-io/netivot@${{ steps.build.outputs.digest }}
 
-      - name: Package & push Helm chart to GHCR OCI
+      - name: Package, push & sign Helm chart on GHCR OCI
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           helm package charts/netivot --version "$VERSION" --app-version "$VERSION"
           echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
-          helm push "netivot-${VERSION}.tgz" oci://ghcr.io/netivot-io/charts
+          PUSH_OUT=$(helm push "netivot-${VERSION}.tgz" oci://ghcr.io/netivot-io/charts 2>&1)
+          echo "$PUSH_OUT"
+          DIGEST=$(echo "$PUSH_OUT" | grep -oE 'sha256:[a-f0-9]+' | tail -n1)
+          if [ -n "$DIGEST" ]; then
+            cosign sign --yes "ghcr.io/netivot-io/charts/netivot@${DIGEST}"
+          fi
