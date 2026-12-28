@@ -102,8 +102,9 @@ netivot/
 
 ---
 
-## Load Benchmarks, Helm & Security
+## Load Benchmarks, Roadmap, Helm & Security
 
+- **Product & Executive Roadmap:** [docs/ROADMAP.md](./docs/ROADMAP.md)
 - **Load Benchmark & PostgreSQL Sizing Guide:** [docs/benchmarks.md](./docs/benchmarks.md)
 - **Kubernetes Helm Chart:** [charts/netivot/README.md](./charts/netivot/README.md)
 - **Zero-Downtime Key Ring Rotation:** Set `ENCRYPTION_KEYS="v1:<old_b64>,v2:<new_b64>"` and `ENCRYPTION_ACTIVE_KEY_ID="v2"`, roll out, and only retire `v1` after all `v1` executions pass retention.
