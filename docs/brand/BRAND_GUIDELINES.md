@@ -24,5 +24,8 @@ O símbolo do **Netivot** combina a inicial **N** com uma fita contínua de flux
 - `png/favicon.ico` — Favicon multi-resolução pronto para web.
 - `png/netivot-lockup-dark.png` — Assinatura horizontal para fundo escuro.
 - `png/netivot-lockup-light.png` — Assinatura horizontal para fundo claro.
+- `png/netivot-concept-banner.png` — Banner conceitual original.
+- `svg/netivot-logo.svg` — Versão vetorial escalável do ícone.
+- `svg/netivot-lockup-{dark,light}.svg` — Lockups horizontais vetoriais.
 - `tokens/design-tokens.css` — Variáveis CSS prontas para uso.
 - `tokens/palette.json` — Paleta em JSON para dashboards e ferramentas de design.
