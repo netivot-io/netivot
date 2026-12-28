@@ -34,4 +34,22 @@ class WorkflowCliTest {
             )
         )
     }
+
+    @Test
+    fun `replay should deterministically replay recorded events against bundled pix-cashout`() {
+        val traceJson = """
+            [
+              {"stateName": "VALIDATE_ACCOUNT", "eventType": "WORKFLOW_STARTED", "payload": {"amount": 100.0, "pix_key": "user@example.com"}},
+              {"stateName": "VALIDATE_ACCOUNT", "eventType": "STEP_OK", "payload": {"account_valid": true}},
+              {"stateName": "HOLD_FUNDS", "eventType": "STEP_OK", "payload": {"hold_status": "HELD", "hold_id": "H-1"}},
+              {"stateName": "DISPATCH_SPI", "eventType": "STEP_OK", "payload": {"dispatched": true}},
+              {"stateName": "DISPATCH_SPI", "eventType": "ASYNC_RESUMED", "payload": {"event": "SPI_CONFIRMED", "end_to_end_id": "E2E-1"}},
+              {"stateName": "SETTLE_LEDGER", "eventType": "STEP_OK", "payload": {"settled": true}}
+            ]
+        """.trimIndent()
+        val res = WorkflowCli.replay("../netivot-server/src/main/resources/workflows/pix-cashout.yml", traceJson)
+        org.junit.jupiter.api.Assertions.assertEquals(com.sec.domain.model.ExecutionStatus.COMPLETED, res.finalStatus)
+        org.junit.jupiter.api.Assertions.assertEquals("COMPLETED_END", res.finalState)
+        assertTrue(res.stepsExecuted >= 5)
+    }
 }
