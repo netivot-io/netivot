@@ -24,7 +24,7 @@ spec:
         prometheus.io/port: "{{ .Values.service.port }}"
     spec:
       serviceAccountName: {{ .Release.Name }}-netivot
-      terminationGracePeriodSeconds: 30
+      terminationGracePeriodSeconds: 45
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
@@ -44,7 +44,8 @@ spec:
       {{- end }}
       volumes:
         - name: tmp
-          emptyDir: {}
+          emptyDir:
+            sizeLimit: 256Mi
         {{- if .Values.spiffe.enabled }}
         - name: spire-agent-socket
           csi:

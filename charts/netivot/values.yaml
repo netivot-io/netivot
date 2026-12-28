@@ -36,12 +36,12 @@ env:
   TIMEOUT_POLL_INTERVAL_MS: "500"
   REAPER_POLL_INTERVAL_MS: "5000"
   REAPER_STALE_THRESHOLD_MS: "60000"
-  MAX_CONCURRENT_EXECUTIONS: "24"
+  MAX_CONCURRENT_EXECUTIONS: "12"
   START_OUTBOX_WORKER: "true"
   START_RETENTION_WORKER: "true"
   DB_POOL_SIZE: "16"
   DB_POOL_MIN_IDLE: "4"
-  JAVA_TOOL_OPTIONS: "-XX:InitialRAMPercentage=25.0 -XX:MaxRAMPercentage=55.0 -XX:MaxMetaspaceSize=256m -XX:MaxDirectMemorySize=128m -Xss512k -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError"
+  JAVA_TOOL_OPTIONS: "-XX:InitialRAMPercentage=25.0 -XX:MaxRAMPercentage=55.0 -XX:MaxMetaspaceSize=256m -XX:MaxDirectMemorySize=128m -Xss512k -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError -XX:+HeapDumpOnOutOfMemoryError -XX:HeapDumpPath=/tmp"
 
 database:
   url: "jdbc:postgresql://postgres:5432/netivot"
