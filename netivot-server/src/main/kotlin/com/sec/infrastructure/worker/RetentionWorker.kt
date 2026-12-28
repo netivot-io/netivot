@@ -28,12 +28,15 @@ class RetentionWorker(
     private val logger = LoggerFactory.getLogger(RetentionWorker::class.java)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var job: Job? = null
+    @Volatile
+    private var running = false
 
     fun start() {
         if (job?.isActive == true) return
+        running = true
         logger.info("Starting RetentionWorker retentionDays={} outboxRetentionHours={} pollIntervalMs={}", retentionDays, outboxRetentionHours, pollIntervalMs)
         job = scope.launch {
-            while (isActive) {
+            while (isActive && running) {
                 try {
                     if (retentionDays > 0) {
                         var totalDeleted = 0
@@ -66,16 +69,25 @@ class RetentionWorker(
                 } catch (e: Exception) {
                     logger.error("Error in RetentionWorker: {}", e.message, e)
                 }
-                delay(pollIntervalMs)
+                var slept = 0L
+                while (running && isActive && slept < pollIntervalMs) {
+                    val step = minOf(1_000L, pollIntervalMs - slept)
+                    delay(step)
+                    slept += step
+                }
             }
         }
     }
 
     fun stop(drainTimeoutMs: Long = 5_000L) {
+        running = false
         val current = job
         job = null
         if (current != null) {
-            runBlocking { withTimeoutOrNull(drainTimeoutMs) { current.cancelAndJoin() } }
+            runBlocking {
+                val drained = withTimeoutOrNull(drainTimeoutMs) { current.join(); true } ?: false
+                if (!drained) current.cancelAndJoin()
+            }
         }
     }
 }

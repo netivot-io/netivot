@@ -23,15 +23,18 @@ class ReaperWorker(
     private val logger = LoggerFactory.getLogger(ReaperWorker::class.java)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var job: Job? = null
+    @Volatile
+    private var running = false
 
     fun start() {
         if (job?.isActive == true) return
+        running = true
         logger.info(
             "Starting ReaperWorker with pollIntervalMs={} staleThresholdMs={} batchLimit={}",
             pollIntervalMs, staleThresholdMs, batchLimit
         )
         job = scope.launch {
-            while (isActive) {
+            while (isActive && running) {
                 try {
                     processStuckExecutionsUseCase.recoverStuck(staleThresholdMs, batchLimit)
                 } catch (e: CancellationException) {
@@ -39,17 +42,21 @@ class ReaperWorker(
                 } catch (e: Exception) {
                     logger.error("Error in ReaperWorker loop: {}", e.message, e)
                 }
-                delay(pollIntervalMs)
+                if (running) delay(pollIntervalMs)
             }
         }
     }
 
     fun stop(drainTimeoutMs: Long = 5_000L) {
         logger.info("Stopping ReaperWorker")
+        running = false
         val current = job
         job = null
         if (current != null) {
-            runBlocking { withTimeoutOrNull(drainTimeoutMs) { current.cancelAndJoin() } }
+            runBlocking {
+                val drained = withTimeoutOrNull(drainTimeoutMs) { current.join(); true } ?: false
+                if (!drained) current.cancelAndJoin()
+            }
         }
     }
 }

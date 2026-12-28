@@ -22,12 +22,15 @@ class TimeoutSchedulerWorker(
     private val logger = LoggerFactory.getLogger(TimeoutSchedulerWorker::class.java)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var job: Job? = null
+    @Volatile
+    private var running = false
 
     fun start() {
         if (job?.isActive == true) return
+        running = true
         logger.info("Starting TimeoutSchedulerWorker with pollIntervalMs={} batchLimit={}", pollIntervalMs, batchLimit)
         job = scope.launch {
-            while (isActive) {
+            while (isActive && running) {
                 try {
                     processTimeoutsUseCase.processExpired(batchLimit)
                 } catch (e: CancellationException) {
@@ -35,17 +38,21 @@ class TimeoutSchedulerWorker(
                 } catch (e: Exception) {
                     logger.error("Error in TimeoutSchedulerWorker loop: {}", e.message, e)
                 }
-                delay(pollIntervalMs)
+                if (running) delay(pollIntervalMs)
             }
         }
     }
 
     fun stop(drainTimeoutMs: Long = 5_000L) {
         logger.info("Stopping TimeoutSchedulerWorker")
+        running = false
         val current = job
         job = null
         if (current != null) {
-            runBlocking { withTimeoutOrNull(drainTimeoutMs) { current.cancelAndJoin() } }
+            runBlocking {
+                val drained = withTimeoutOrNull(drainTimeoutMs) { current.join(); true } ?: false
+                if (!drained) current.cancelAndJoin()
+            }
         }
     }
 }

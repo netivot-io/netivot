@@ -30,12 +30,15 @@ class OutboxPublisherWorker(
     private val logger = LoggerFactory.getLogger(OutboxPublisherWorker::class.java)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var job: Job? = null
+    @Volatile
+    private var running = false
 
     fun start() {
         if (job?.isActive == true) return
+        running = true
         logger.info("Starting OutboxPublisherWorker pollIntervalMs={} batchLimit={}", pollIntervalMs, batchLimit)
         job = scope.launch {
-            while (isActive) {
+            while (isActive && running) {
                 try {
                     val pending = outboxRepository.claimPending(batchLimit)
                     if (pending.isNotEmpty()) {
@@ -66,17 +69,21 @@ class OutboxPublisherWorker(
                 } catch (e: Exception) {
                     logger.error("Error in OutboxPublisherWorker loop: {}", e.message, e)
                 }
-                delay(pollIntervalMs)
+                if (running) delay(pollIntervalMs)
             }
         }
     }
 
     fun stop(drainTimeoutMs: Long = 5_000L) {
         logger.info("Stopping OutboxPublisherWorker")
+        running = false
         val current = job
         job = null
         if (current != null) {
-            runBlocking { withTimeoutOrNull(drainTimeoutMs) { current.cancelAndJoin() } }
+            runBlocking {
+                val drained = withTimeoutOrNull(drainTimeoutMs) { current.join(); true } ?: false
+                if (!drained) current.cancelAndJoin()
+            }
         }
     }
 }
