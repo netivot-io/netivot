@@ -321,6 +321,9 @@ func (c *Client) PollTask(ctx context.Context, queueName, workerID string, lease
 	if strings.TrimSpace(workerID) == "" {
 		return nil, fmt.Errorf("netivot: workerID must not be blank")
 	}
+	if leaseMs <= 0 {
+		leaseMs = 30_000
+	}
 	var out PollTaskResponse
 	// PollTask claims a task lease; never auto-retry on lost response to avoid double-claiming.
 	rawBody, err := json.Marshal(map[string]any{
@@ -360,14 +363,22 @@ func (c *Client) HeartbeatTask(ctx context.Context, taskID, taskToken string, le
 	if strings.TrimSpace(taskID) == "" || strings.TrimSpace(taskToken) == "" {
 		return false, fmt.Errorf("netivot: taskID and taskToken must not be blank")
 	}
+	if leaseMs <= 0 {
+		leaseMs = 30_000
+	}
+	rawBody, err := json.Marshal(map[string]any{
+		"task_token": taskToken,
+		"lease_ms":   leaseMs,
+	})
+	if err != nil {
+		return false, err
+	}
 	var out struct {
 		Renewed bool `json:"renewed"`
 	}
 	path := "/v1/tasks/" + url.PathEscape(taskID) + "/heartbeat"
-	if err := c.doJSONWithRetry(ctx, http.MethodPost, path, map[string]any{
-		"task_token": taskToken,
-		"lease_ms":   leaseMs,
-	}, c.buildRequestHeaders(opts, ""), &out); err != nil {
+	// Heartbeat is time-bounded by the lease window; fail fast with noRetry.
+	if err := c.doJSONOnce(ctx, http.MethodPost, path, rawBody, c.buildRequestHeaders(opts, ""), &out); err != nil {
 		return false, err
 	}
 	return out.Renewed, nil
@@ -456,33 +467,27 @@ func (c *Client) buildRequestHeaders(opts *RequestOptions, idempotencyKey string
 }
 
 func (c *Client) SendSignal(ctx context.Context, correlationID, signalName string, payload map[string]any, opts *RequestOptions) (map[string]any, error) {
-	tenant := c.tenantID
-	if opts != nil && strings.TrimSpace(opts.TenantID) != "" {
-		tenant = opts.TenantID
+	if strings.TrimSpace(correlationID) == "" || strings.TrimSpace(signalName) == "" {
+		return nil, fmt.Errorf("netivot: correlationID and signalName must not be blank")
 	}
 	if payload == nil {
 		payload = map[string]any{}
 	}
 	var out map[string]any
 	path := "/v1/workflows/signals/" + url.PathEscape(correlationID) + "/" + url.PathEscape(signalName)
-	err := c.doJSONWithRetry(ctx, http.MethodPost, path, payload, map[string]string{"X-Tenant-Id": tenant}, &out)
+	err := c.doJSONWithRetry(ctx, http.MethodPost, path, payload, c.buildRequestHeaders(opts, ""), &out)
 	return out, err
 }
 
 func (c *Client) ListHumanTasks(ctx context.Context, opts *RequestOptions) ([]map[string]any, error) {
-	tenant := c.tenantID
-	if opts != nil && strings.TrimSpace(opts.TenantID) != "" {
-		tenant = opts.TenantID
-	}
 	var out []map[string]any
-	err := c.doJSONWithRetry(ctx, http.MethodGet, "/v1/human-tasks", nil, map[string]string{"X-Tenant-Id": tenant}, &out)
+	err := c.doJSONWithRetry(ctx, http.MethodGet, "/v1/human-tasks", nil, c.buildRequestHeaders(opts, ""), &out)
 	return out, err
 }
 
 func (c *Client) CompleteHumanTask(ctx context.Context, taskID string, approved bool, formData map[string]any, opts *RequestOptions) (*ExecutionSnapshot, error) {
-	tenant := c.tenantID
-	if opts != nil && strings.TrimSpace(opts.TenantID) != "" {
-		tenant = opts.TenantID
+	if strings.TrimSpace(taskID) == "" {
+		return nil, fmt.Errorf("netivot: taskID must not be blank")
 	}
 	if formData == nil {
 		formData = map[string]any{}
@@ -492,7 +497,7 @@ func (c *Client) CompleteHumanTask(ctx context.Context, taskID string, approved 
 	if err := c.doJSONWithRetry(ctx, http.MethodPost, path, map[string]any{
 		"approved":  approved,
 		"form_data": formData,
-	}, map[string]string{"X-Tenant-Id": tenant}, &out); err != nil {
+	}, c.buildRequestHeaders(opts, ""), &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

@@ -6,6 +6,7 @@ import (
 	"math/rand"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -161,22 +162,35 @@ func (c *Client) StartWorker(ctx context.Context, cfg WorkerConfig, handler Task
 
 			hbCtx, cancelHb := context.WithCancel(tCtx)
 			defer cancelHb()
+			var leaseLost atomic.Bool
+			hbCallTimeout := minDuration(cfg.HeartbeatInterval, 5*time.Second)
+			leaseWindow := time.Duration(cfg.LeaseMs)*time.Millisecond - cfg.HeartbeatInterval
+			if leaseWindow < cfg.HeartbeatInterval {
+				leaseWindow = cfg.HeartbeatInterval
+			}
 			go func() {
 				ticker := time.NewTicker(cfg.HeartbeatInterval)
 				defer ticker.Stop()
 				consecutiveFailures := 0
+				lastRenewedAt := time.Now()
 				for {
 					select {
 					case <-hbCtx.Done():
 						return
 					case <-ticker.C:
-						renewed, hbErr := c.HeartbeatTask(hbCtx, t.TaskID, t.TaskToken, cfg.LeaseMs, &RequestOptions{
+						callCtx, cancelCall := context.WithTimeout(hbCtx, hbCallTimeout)
+						renewed, hbErr := c.HeartbeatTask(callCtx, t.TaskID, t.TaskToken, cfg.LeaseMs, &RequestOptions{
 							TenantID:    cfg.TenantID,
 							Traceparent: t.Traceparent,
 						})
+						cancelCall()
 						if hbErr != nil {
+							if cfg.OnError != nil {
+								cfg.OnError(hbErr)
+							}
 							consecutiveFailures++
-							if consecutiveFailures >= 2 {
+							if consecutiveFailures >= 2 || time.Since(lastRenewedAt) >= leaseWindow {
+								leaseLost.Store(true)
 								tCancel()
 								return
 							}
@@ -185,9 +199,11 @@ func (c *Client) StartWorker(ctx context.Context, cfg WorkerConfig, handler Task
 						consecutiveFailures = 0
 						if !renewed {
 							// Lease lost on coordinator -> fence off local handler immediately.
+							leaseLost.Store(true)
 							tCancel()
 							return
 						}
+						lastRenewedAt = time.Now()
 					}
 				}
 			}()
@@ -203,6 +219,10 @@ func (c *Client) StartWorker(ctx context.Context, cfg WorkerConfig, handler Task
 				out, hErr = handler(tCtx, t)
 			}()
 			cancelHb()
+
+			if leaseLost.Load() {
+				return
+			}
 
 			reportCtx, cancelReport := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancelReport()
