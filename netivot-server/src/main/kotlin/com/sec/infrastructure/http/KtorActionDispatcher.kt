@@ -84,7 +84,8 @@ class KtorActionDispatcher(
         val circuitBreaker = circuitBreakerRegistry.circuitBreaker(hostKey)
         val bulkhead = bulkheadRegistry.bulkhead(hostKey)
 
-        val maxAttempts = (action.retries + 1).coerceAtLeast(1)
+        val policy = action.retryPolicy
+        val maxAttempts = (policy?.maxAttempts ?: (action.retries + 1)).coerceAtLeast(1)
         var lastFailure: ActionResult.Failure? = null
 
         for (attempt in 1..maxAttempts) {
@@ -112,8 +113,14 @@ class KtorActionDispatcher(
                 lastFailure = result as ActionResult.Failure
                 span.setStatus(StatusCode.ERROR, lastFailure.errorMessage)
                 val code = lastFailure.statusCode
-                if (code != null && code in 400..499 && code != 408 && code != 429) {
-                    return lastFailure
+                if (code != null) {
+                    if (policy != null) {
+                        val isNonRetryable = code in policy.nonRetryableStatuses ||
+                            (policy.retryOnStatuses.isNotEmpty() && code !in policy.retryOnStatuses)
+                        if (isNonRetryable) return lastFailure
+                    } else if (code in 400..499 && code != 408 && code != 429) {
+                        return lastFailure
+                    }
                 }
             } catch (e: CallNotPermittedException) {
                 span.setStatus(StatusCode.ERROR, "CircuitBreaker OPEN for '$hostKey'")
@@ -145,10 +152,23 @@ class KtorActionDispatcher(
             }
 
             if (attempt < maxAttempts) {
-                val shift = (attempt - 1).coerceAtMost(30)
-                val cap = minOf(maxBackoffMs, baseBackoffMs * (1L shl shift))
-                val jitterDelay = if (cap > 0) Random.nextLong(0, cap + 1) else 0L
-                delay(jitterDelay)
+                val backoffDelay = if (policy != null) {
+                    val exp = policy.initialBackoffMs * Math.pow(policy.backoffMultiplier, (attempt - 1).toDouble())
+                    val capped = minOf(policy.maxBackoffMs.toDouble(), exp).toLong().coerceAtLeast(0L)
+                    val jitterRange = (capped * policy.jitterFactor).toLong().coerceAtLeast(0L)
+                    if (jitterRange > 0) {
+                        (capped + Random.nextLong(-jitterRange, jitterRange + 1)).coerceAtLeast(0L)
+                    } else {
+                        capped
+                    }
+                } else {
+                    val shift = (attempt - 1).coerceAtMost(30)
+                    val cap = minOf(maxBackoffMs, baseBackoffMs * (1L shl shift))
+                    if (cap > 0) Random.nextLong(0, cap + 1) else 0L
+                }
+                if (backoffDelay > 0) {
+                    delay(backoffDelay)
+                }
             }
         }
 

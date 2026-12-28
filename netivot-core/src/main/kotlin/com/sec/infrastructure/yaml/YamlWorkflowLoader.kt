@@ -3,10 +3,12 @@ package com.sec.infrastructure.yaml
 import com.charleskorn.kaml.Yaml
 import com.sec.domain.engine.GraphValidator
 import com.sec.domain.model.ActionSpec
+import com.sec.domain.model.BoundaryEventSpec
 import com.sec.domain.model.ExecutionStatus
 import com.sec.domain.model.HumanTaskSpec
 import com.sec.domain.model.InputPropertySchema
 import com.sec.domain.model.InputSchema
+import com.sec.domain.model.RetryPolicySpec
 import com.sec.domain.model.StateNode
 import com.sec.domain.model.StateType
 import com.sec.domain.model.Transition
@@ -19,6 +21,31 @@ import java.net.JarURLConnection
 import java.security.MessageDigest
 
 @Serializable
+data class YamlRetryPolicyDto(
+    @SerialName("max_attempts")
+    val maxAttempts: Int = 1,
+    @SerialName("initial_backoff_ms")
+    val initialBackoffMs: Long = 100L,
+    @SerialName("backoff_multiplier")
+    val backoffMultiplier: Double = 2.0,
+    @SerialName("max_backoff_ms")
+    val maxBackoffMs: Long = 5_000L,
+    @SerialName("jitter_factor")
+    val jitterFactor: Double = 0.2,
+    @SerialName("retry_on_statuses")
+    val retryOnStatuses: List<Int> = listOf(408, 429, 500, 502, 503, 504),
+    @SerialName("non_retryable_statuses")
+    val nonRetryableStatuses: List<Int> = listOf(400, 401, 403, 404, 422)
+)
+
+@Serializable
+data class YamlBoundaryEventDto(
+    val event: String,
+    val target: String,
+    val interrupting: Boolean = true
+)
+
+@Serializable
 data class YamlActionDto(
     val method: String = "POST",
     val url: String = "",
@@ -27,7 +54,9 @@ data class YamlActionDto(
     val retries: Int = 0,
     val compensation: YamlActionDto? = null,
     @SerialName("task_queue")
-    val taskQueue: String? = null
+    val taskQueue: String? = null,
+    @SerialName("retry_policy")
+    val retryPolicy: YamlRetryPolicyDto? = null
 )
 
 @Serializable
@@ -72,7 +101,9 @@ data class YamlStateDto(
     @SerialName("max_concurrency")
     val maxConcurrency: Int? = null,
     @SerialName("human_task")
-    val humanTask: YamlHumanTaskDto? = null
+    val humanTask: YamlHumanTaskDto? = null,
+    @SerialName("boundary_events")
+    val boundaryEvents: List<YamlBoundaryEventDto> = emptyList()
 )
 
 @Serializable
@@ -101,6 +132,8 @@ data class YamlWorkflowDto(
     val initialState: String,
     @SerialName("input_schema")
     val inputSchema: YamlInputSchemaDto? = null,
+    @SerialName("boundary_events")
+    val boundaryEvents: List<YamlBoundaryEventDto> = emptyList(),
     val states: Map<String, YamlStateDto>
 )
 
@@ -216,6 +249,9 @@ class YamlWorkflowLoader(
                         onSlaBreach = it.onSlaBreach,
                         formSchemaJson = it.formSchemaJson
                     )
+                },
+                boundaryEvents = stateDto.boundaryEvents.map {
+                    BoundaryEventSpec(event = it.event, target = it.target, interrupting = it.interrupting)
                 }
             )
         }
@@ -241,6 +277,9 @@ class YamlWorkflowLoader(
                         )
                     }
                 )
+            },
+            boundaryEvents = dto.boundaryEvents.map {
+                BoundaryEventSpec(event = it.event, target = it.target, interrupting = it.interrupting)
             }
         )
 
@@ -255,7 +294,18 @@ class YamlWorkflowLoader(
             timeoutMs = timeoutMs,
             retries = retries,
             compensation = compensation?.toDomain(),
-            taskQueue = taskQueue?.trim()?.takeIf { it.isNotEmpty() }
+            taskQueue = taskQueue?.trim()?.takeIf { it.isNotEmpty() },
+            retryPolicy = retryPolicy?.let {
+                RetryPolicySpec(
+                    maxAttempts = it.maxAttempts,
+                    initialBackoffMs = it.initialBackoffMs,
+                    backoffMultiplier = it.backoffMultiplier,
+                    maxBackoffMs = it.maxBackoffMs,
+                    jitterFactor = it.jitterFactor,
+                    retryOnStatuses = it.retryOnStatuses.toSet(),
+                    nonRetryableStatuses = it.nonRetryableStatuses.toSet()
+                )
+            }
         )
     }
 

@@ -197,6 +197,7 @@ fun Application.secModule(
     val featureFlagRepository = PostgresFeatureFlagRepository(dataSource, appJson)
     val taskQueueRepository = com.sec.infrastructure.persistence.PostgresTaskQueueRepository(dataSource, appJson, settings.dataProtector)
     val signalRepository = com.sec.infrastructure.persistence.PostgresSignalRepository(dataSource, appJson, settings.dataProtector)
+    val messageBufferRepository = com.sec.infrastructure.persistence.PostgresMessageBufferRepository(dataSource, appJson, settings.dataProtector)
     val humanTaskRepository = com.sec.infrastructure.persistence.PostgresHumanTaskRepository(dataSource, appJson)
     val auditLogRepository = com.sec.infrastructure.persistence.PostgresAuditLogRepository(dataSource, appJson)
     runBlocking { runCatching { auditLogRepository.ensureNextMonthlyPartition() } }
@@ -240,7 +241,8 @@ fun Application.secModule(
         taskQueueRepository = taskQueueRepository,
         definitionRepository = definitionRepository,
         humanTaskRepository = humanTaskRepository,
-        signalRepository = signalRepository
+        signalRepository = signalRepository,
+        messageBufferPort = messageBufferRepository
     )
 
     val tenantUseCase = TenantUseCase(tenantRepository, settings.tenancyMode)
@@ -250,7 +252,7 @@ fun Application.secModule(
     val startSemaphore = Semaphore(settings.maxConcurrentExecutions)
     val resumeSemaphore = Semaphore(settings.maxConcurrentExecutions)
     val startWorkflowUseCase = StartWorkflowUseCase(definitionRepository, executionRepository, sagaEngine, startSemaphore, sagaMetrics, tenantUseCase, featureFlagUseCase)
-    val resumeAsyncWorkflowUseCase = ResumeAsyncWorkflowUseCase(definitionRepository, executionRepository, sagaEngine, resumeSemaphore, tenantUseCase)
+    val resumeAsyncWorkflowUseCase = ResumeAsyncWorkflowUseCase(definitionRepository, executionRepository, sagaEngine, resumeSemaphore, tenantUseCase, messageBufferRepository)
     val processTimeoutsUseCase = ProcessTimeoutsUseCase(definitionRepository, executionRepository, sagaEngine)
     val processStuckExecutionsUseCase = ProcessStuckExecutionsUseCase(definitionRepository, executionRepository, sagaEngine)
     val adminOperationsUseCase = AdminOperationsUseCase(definitionRepository, executionRepository, sagaEngine, compensationEngine, outboxRepository)

@@ -11,13 +11,30 @@ enum class StateType {
     END
 }
 
+data class RetryPolicySpec(
+    val maxAttempts: Int = 1,
+    val initialBackoffMs: Long = 100L,
+    val backoffMultiplier: Double = 2.0,
+    val maxBackoffMs: Long = 5_000L,
+    val jitterFactor: Double = 0.2,
+    val retryOnStatuses: Set<Int> = setOf(408, 429, 500, 502, 503, 504),
+    val nonRetryableStatuses: Set<Int> = setOf(400, 401, 403, 404, 422)
+)
+
 data class ActionSpec(
     val method: String = "POST",
     val url: String = "",
     val timeoutMs: Long = 5000L,
     val retries: Int = 0,
     val compensation: ActionSpec? = null,
-    val taskQueue: String? = null
+    val taskQueue: String? = null,
+    val retryPolicy: RetryPolicySpec? = null
+)
+
+data class BoundaryEventSpec(
+    val event: String,
+    val target: String,
+    val interrupting: Boolean = true
 )
 
 data class Transition(
@@ -48,7 +65,8 @@ data class StateNode(
     val childWorkflow: String? = null,
     val itemsPath: String? = null,
     val maxConcurrency: Int? = null,
-    val humanTask: HumanTaskSpec? = null
+    val humanTask: HumanTaskSpec? = null,
+    val boundaryEvents: List<BoundaryEventSpec> = emptyList()
 )
 
 data class InputPropertySchema(
@@ -72,7 +90,8 @@ data class WorkflowDefinition(
     val states: Map<String, StateNode>,
     val checksumSha256: String,
     val rawYaml: String,
-    val inputSchema: InputSchema? = null
+    val inputSchema: InputSchema? = null,
+    val boundaryEvents: List<BoundaryEventSpec> = emptyList()
 ) {
     companion object {
         const val COMPENSATE_TARGET = "COMPENSATE"

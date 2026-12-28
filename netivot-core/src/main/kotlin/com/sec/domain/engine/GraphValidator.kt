@@ -119,10 +119,24 @@ class GraphValidator(
                 }
             }
 
-            if (node.type == StateType.END && (node.transitions.isNotEmpty() || node.onTimeout != null)) {
+            if (node.type == StateType.END && (node.transitions.isNotEmpty() || node.onTimeout != null || node.boundaryEvents.isNotEmpty())) {
                 throw WorkflowValidationException(
-                    "Workflow '${definition.name}' end state '$stateName' must not declare transitions or on_timeout"
+                    "Workflow '${definition.name}' end state '$stateName' must not declare transitions, on_timeout, or boundary_events"
                 )
+            }
+            for (boundary in node.boundaryEvents) {
+                if (boundary.event.isBlank()) {
+                    throw WorkflowValidationException(
+                        "Workflow '${definition.name}' state '$stateName' has boundary_event with blank event"
+                    )
+                }
+                if (boundary.target != WorkflowDefinition.COMPENSATE_TARGET &&
+                    !definition.states.containsKey(boundary.target)
+                ) {
+                    throw WorkflowValidationException(
+                        "Workflow '${definition.name}' state '$stateName' has boundary_event '${boundary.event}' with unknown target '${boundary.target}'"
+                    )
+                }
             }
             if ((node.type == StateType.TASK || node.type == StateType.PARALLEL || node.type == StateType.CHILD_WORKFLOW || node.type == StateType.MAP) && node.transitions.isEmpty()) {
                 throw WorkflowValidationException(
@@ -170,6 +184,21 @@ class GraphValidator(
             }
         }
 
+        for (boundary in definition.boundaryEvents) {
+            if (boundary.event.isBlank()) {
+                throw WorkflowValidationException(
+                    "Workflow '${definition.name}' has workflow-level boundary_event with blank event"
+                )
+            }
+            if (boundary.target != WorkflowDefinition.COMPENSATE_TARGET &&
+                !definition.states.containsKey(boundary.target)
+            ) {
+                throw WorkflowValidationException(
+                    "Workflow '${definition.name}' has workflow-level boundary_event '${boundary.event}' with unknown target '${boundary.target}'"
+                )
+            }
+        }
+
         // 4. Verify forward reachability from initialState AND co-reachability to END/COMPENSATE (no dead-ends/livelocks)
         validateReachabilityAndCoReachability(definition)
 
@@ -210,6 +239,20 @@ class GraphValidator(
                 } else {
                     reverseAdj.getOrPut(onTimeout) { mutableListOf() }.add(stateName)
                     if (visited.add(onTimeout)) queue.addLast(onTimeout)
+                }
+            }
+
+            val applicableBoundaries = if (node.type != StateType.END) {
+                node.boundaryEvents + definition.boundaryEvents
+            } else {
+                emptyList()
+            }
+            for (boundary in applicableBoundaries) {
+                if (boundary.target == WorkflowDefinition.COMPENSATE_TARGET) {
+                    canTerminateDirectly = true
+                } else {
+                    reverseAdj.getOrPut(boundary.target) { mutableListOf() }.add(stateName)
+                    if (visited.add(boundary.target)) queue.addLast(boundary.target)
                 }
             }
 

@@ -29,6 +29,10 @@ object MermaidRenderer {
             if (node.onTimeout != null) {
                 sb.appendLine("    $name -.->|\"timeout\"| ${node.onTimeout}")
             }
+            for (boundary in node.boundaryEvents) {
+                val style = if (boundary.interrupting) "⚡ ${boundary.event}" else "↻ ${boundary.event}"
+                sb.appendLine("    $name -.->|\"$style\"| ${boundary.target}")
+            }
             if (node.compensation != null) {
                 sb.appendLine("    $name -.->|\"compensate\"| ${name}_COMP[\"${node.compensation.method} ${node.compensation.url}\"]")
             }

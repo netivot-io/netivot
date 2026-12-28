@@ -18,6 +18,7 @@ import com.sec.domain.port.DefinitionRepository
 import com.sec.domain.port.ExecutionRepository
 import com.sec.domain.port.HumanTask
 import com.sec.domain.port.HumanTaskRepository
+import com.sec.domain.port.MessageBufferPort
 import com.sec.domain.port.NoOpSagaMetrics
 import com.sec.domain.port.SagaMetricsPort
 import com.sec.domain.port.SignalRepository
@@ -50,7 +51,8 @@ class SagaEngine(
     private val taskQueueRepository: TaskQueueRepository? = null,
     private val definitionRepository: DefinitionRepository? = null,
     private val humanTaskRepository: HumanTaskRepository? = null,
-    private val signalRepository: SignalRepository? = null
+    private val signalRepository: SignalRepository? = null,
+    private val messageBufferPort: MessageBufferPort? = null
 ) {
     private val logger = LoggerFactory.getLogger(SagaEngine::class.java)
 
@@ -285,6 +287,42 @@ class SagaEngine(
                         continue
                     }
 
+                    val bufferedMessage = messageBufferPort?.consumeNext(
+                        tenantId = afterAction.tenantId,
+                        correlationId = afterAction.correlationId
+                    )
+                    if (bufferedMessage != null) {
+                        val eventOverlay = JsonMerge.merge(
+                            bufferedMessage.payload,
+                            buildJsonObject { put("event", JsonPrimitive(bufferedMessage.eventName)) }
+                        )
+                        val merged = JsonMerge.merge(afterAction.contextData, eventOverlay)
+                        val resumed = executionRepository.resumeWithIdempotency(
+                            execution = afterAction.copy(
+                                status = ExecutionStatus.RUNNING,
+                                contextData = merged,
+                                timeoutAt = null,
+                                updatedAt = Instant.now()
+                            ),
+                            stateName = node.name,
+                            payload = eventOverlay,
+                            idempotencyKey = bufferedMessage.idempotencyKey
+                        ) ?: return executionRepository.findById(afterAction.id) ?: afterAction
+
+                        val boundary = (node.boundaryEvents + definition.boundaryEvents)
+                            .firstOrNull { it.event == bufferedMessage.eventName }
+                        val target = boundary?.target ?: resolveNextTarget(node, resumed.contextData)
+                        if (target == null || target == WorkflowDefinition.COMPENSATE_TARGET) {
+                            return compensationEngine.compensate(
+                                resumed,
+                                definition,
+                                "Buffered message '${bufferedMessage.eventName}' in '${node.name}' triggered compensation"
+                            )
+                        }
+                        current = resumed.copy(currentState = target, updatedAt = Instant.now())
+                        continue
+                    }
+
                     val timeoutAt = Instant.now().plusMillis(node.timeoutMs ?: 30_000L)
                     current = executionRepository.updateAndAppendEvent(
                         execution = afterAction.copy(
@@ -337,6 +375,32 @@ class SagaEngine(
         )
         val mergedContext = JsonMerge.merge(execution.contextData, eventOverlay)
 
+        val boundary = (node.boundaryEvents + definition.boundaryEvents)
+            .firstOrNull { it.event == eventName }
+
+        if (boundary != null && !boundary.interrupting) {
+            val nonInterruptingResumed = executionRepository.resumeWithIdempotency(
+                execution = execution.copy(
+                    status = ExecutionStatus.WAITING_ASYNC,
+                    contextData = mergedContext,
+                    timeoutAt = execution.timeoutAt,
+                    updatedAt = Instant.now()
+                ),
+                stateName = node.name,
+                payload = eventOverlay,
+                idempotencyKey = idempotencyKey
+            ) ?: return executionRepository.findById(execution.id) ?: execution
+            return if (boundary.target == WorkflowDefinition.COMPENSATE_TARGET) {
+                compensationEngine.compensate(
+                    nonInterruptingResumed,
+                    definition,
+                    "Non-interrupting boundary event '$eventName' in '${node.name}' triggered compensation"
+                )
+            } else {
+                nonInterruptingResumed
+            }
+        }
+
         val resumed = executionRepository.resumeWithIdempotency(
             execution = execution.copy(
                 status = ExecutionStatus.RUNNING,
@@ -349,7 +413,7 @@ class SagaEngine(
             idempotencyKey = idempotencyKey
         ) ?: return executionRepository.findById(execution.id) ?: execution
 
-        val target = resolveNextTarget(node, resumed.contextData)
+        val target = boundary?.target ?: resolveNextTarget(node, resumed.contextData)
         if (target == null || target == WorkflowDefinition.COMPENSATE_TARGET) {
             val reason = "Resume event '$eventName' in state '${node.name}' triggered compensation"
             return compensationEngine.compensate(resumed, definition, reason)

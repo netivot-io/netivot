@@ -3,10 +3,12 @@ package com.sec.application.usecase
 import com.sec.domain.engine.SagaEngine
 import com.sec.domain.model.Execution
 import com.sec.domain.model.ExecutionNotFoundException
+import com.sec.domain.model.ExecutionStatus
 import com.sec.domain.model.TenantSlug
 import com.sec.domain.model.WorkflowNotFoundException
 import com.sec.domain.port.DefinitionRepository
 import com.sec.domain.port.ExecutionRepository
+import com.sec.domain.port.MessageBufferPort
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.JsonObject
@@ -16,7 +18,9 @@ class ResumeAsyncWorkflowUseCase(
     private val executionRepository: ExecutionRepository,
     private val sagaEngine: SagaEngine,
     private val executionSemaphore: Semaphore = Semaphore(64),
-    private val tenantUseCase: TenantUseCase? = null
+    private val tenantUseCase: TenantUseCase? = null,
+    private val messageBufferPort: MessageBufferPort? = null,
+    private val defaultBufferTtlMs: Long = 300_000L
 ) {
     suspend fun execute(
         correlationId: String,
@@ -42,6 +46,18 @@ class ResumeAsyncWorkflowUseCase(
         }
 
         if (!idempotencyKey.isNullOrBlank() && executionRepository.hasResumeIdempotency(idempotencyKey, execution.id, execution.tenantId)) {
+            return execution
+        }
+
+        if (execution.status == ExecutionStatus.RUNNING && messageBufferPort != null) {
+            messageBufferPort.buffer(
+                tenantId = execution.tenantId,
+                correlationId = correlationId,
+                eventName = event,
+                payload = data,
+                idempotencyKey = idempotencyKey,
+                ttlMs = defaultBufferTtlMs
+            )
             return execution
         }
 
