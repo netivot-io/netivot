@@ -76,11 +76,10 @@ netivot/
 ├── charts/netivot/      # [GA] Kubernetes Helm Chart (see charts/netivot/README.md)
 ├── benchmarks/          # [GA] Reproducible k6 load test & PG sizing (see docs/benchmarks.md)
 ├── docs/formal/         # [GA] TLA+ formal specification (SagaCoordinator.tla)
-├── observability/       # [GA] Prometheus config, Alert rules, and Grafana dashboard
-└── sdks/                # [Experimental] Polyglot SDKs (Java 21, Go, TypeScript, PHP 8.2+)
+└── observability/       # [GA] Prometheus config, Alert rules, and Grafana dashboard
 ```
 
-*(Note: Core Saga orchestration, LIFO compensation, HTTP/Kafka ingress+outbox, and observability are GA; polyglot `sdks/`, Workflow Studio, and Feature Flags 2.0 are optional/experimental control-plane extensions.)*
+*(Note: Core Saga orchestration, LIFO compensation, HTTP/Kafka ingress+outbox, and observability are GA; Workflow Studio and Feature Flags 2.0 are optional/experimental control-plane extensions. Polyglot SDKs (`v1.0.0` GA) live in dedicated repositories: [sdk-go](https://github.com/netivot-io/sdk-go), [sdk-typescript](https://github.com/netivot-io/sdk-typescript), [sdk-java](https://github.com/netivot-io/sdk-java), and [sdk-php](https://github.com/netivot-io/sdk-php).)*
 
 ---
 
