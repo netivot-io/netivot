@@ -1,0 +1,70 @@
+name: ai-agent-hitl
+version: "1.0.0"
+initial_state: GATHER_CONTEXT
+boundary_events:
+  - event: USER_ABORT
+    target: ABORTED_END
+    interrupting: true
+states:
+  GATHER_CONTEXT:
+    type: parallel
+    branches:
+      - method: POST
+        url: "${AGENT_TOOLS_URL:http://wiremock:8080}/tools/crm-lookup"
+        timeout_ms: 5000
+      - method: POST
+        url: "${AGENT_TOOLS_URL:http://wiremock:8080}/tools/policy-check"
+        timeout_ms: 5000
+    transitions:
+      - target: RISK_GATE
+
+  RISK_GATE:
+    type: decision
+    decision:
+      hit_policy: FIRST
+      default_target: HUMAN_APPROVAL
+      rules:
+        - when: "payload.confidence >= 0.95 && payload.impact == 'LOW'"
+          output_json: '{"auto_approved":true}'
+          target: EXECUTE_ACTION
+        - when: "payload.confidence < 0.95 || payload.impact != 'LOW'"
+          output_json: '{"auto_approved":false}'
+          target: HUMAN_APPROVAL
+
+  HUMAN_APPROVAL:
+    type: human_task
+    human_task:
+      title: "AI Agent Action Approval"
+      candidate_groups: ["ai-supervisors"]
+      sla_ms: 1800000
+      on_sla_breach: ABORTED_END
+    transitions:
+      - condition: "payload.approved == true"
+        target: EXECUTE_ACTION
+      - target: ABORTED_END
+
+  EXECUTE_ACTION:
+    type: task
+    action:
+      method: POST
+      url: "${AGENT_TOOLS_URL:http://wiremock:8080}/tools/execute"
+      timeout_ms: 5000
+      retries: 2
+    transitions:
+      - condition: "payload.keep_session == true"
+        target: NEXT_TURN
+      - target: COMPLETED_END
+
+  NEXT_TURN:
+    type: continue_as_new
+    carry_over_fields:
+      - session_id
+      - tenant_id
+
+  ABORTED_END:
+    type: end
+    terminal_status: FAILED
+
+  COMPLETED_END:
+    type: end
+    terminal_status: COMPLETED

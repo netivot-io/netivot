@@ -12,6 +12,11 @@ class WorkflowCliTest {
         assertTrue(defs.any { it.name == "pix-cashout" })
         assertTrue(defs.any { it.name == "pix-refund" })
 
+        val pixE2e = WorkflowCli.validatePath("../examples/pix-saga/pix-cashout-e2e.yml").first()
+        assertTrue(pixE2e.name == "pix-cashout-e2e")
+        val agentHitl = WorkflowCli.validatePath("../examples/ai-agent-hitl/agent-approval.yml").first()
+        assertTrue(agentHitl.name == "ai-agent-hitl")
+
         val mermaid = WorkflowCli.toMermaid(defs.first { it.name == "pix-cashout" })
         assertTrue(mermaid.contains("flowchart TD"))
         assertTrue(mermaid.contains("VALIDATE_ACCOUNT"))

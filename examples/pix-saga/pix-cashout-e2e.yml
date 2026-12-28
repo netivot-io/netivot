@@ -1,0 +1,90 @@
+name: pix-cashout-e2e
+version: "1.0.0"
+initial_state: VALIDATE_LIMIT
+search_attributes:
+  pix_type: "payload.pix_type"
+  amount: "payload.amount"
+boundary_events:
+  - event: MED_FRAUD_BLOCK
+    target: COMPENSATE
+    interrupting: true
+states:
+  VALIDATE_LIMIT:
+    type: decision
+    decision:
+      hit_policy: FIRST
+      default_target: HOLD_FUNDS
+      rules:
+        - when: "payload.amount > 5000.0 && payload.period == 'NIGHT'"
+          output_json: '{"risk_tier":"HIGH","requires_2fa":true}'
+          target: MANUAL_APPROVAL
+        - when: "payload.amount <= 5000.0 || payload.period == 'DAY'"
+          output_json: '{"risk_tier":"LOW","requires_2fa":false}'
+          target: HOLD_FUNDS
+
+  MANUAL_APPROVAL:
+    type: human_task
+    human_task:
+      title: "High-value Nighttime Pix Approval"
+      candidate_groups: ["fraud-ops", "pix-approvers"]
+      sla_ms: 900000
+      on_sla_breach: REJECTED_END
+    transitions:
+      - condition: "payload.approved == true"
+        target: HOLD_FUNDS
+      - target: REJECTED_END
+
+  HOLD_FUNDS:
+    type: task
+    action:
+      method: POST
+      url: "${LEDGER_BASE_URL:http://wiremock:8080}/ledger/holds"
+      timeout_ms: 3000
+      retry_policy:
+        max_attempts: 3
+        initial_backoff_ms: 100
+        backoff_multiplier: 2.0
+        max_backoff_ms: 1000
+        retry_on_statuses: [429, 502, 503, 504]
+        non_retryable_statuses: [400, 422]
+    compensation:
+      method: POST
+      url: "${LEDGER_BASE_URL:http://wiremock:8080}/ledger/holds/release"
+      timeout_ms: 3000
+      retries: 3
+    transitions:
+      - condition: "payload.hold_status == 'HELD'"
+        target: DISPATCH_SPI
+      - target: COMPENSATE
+
+  DISPATCH_SPI:
+    type: async_wait
+    timeout_ms: 30000
+    on_timeout: COMPENSATE
+    action:
+      method: POST
+      url: "${SPI_BASE_URL:http://wiremock:8080}/spi/payments"
+      timeout_ms: 3000
+      retries: 1
+    transitions:
+      - condition: "payload.event == 'SPI_CONFIRMED'"
+        target: SETTLE_LEDGER
+      - target: COMPENSATE
+
+  SETTLE_LEDGER:
+    type: task
+    action:
+      method: POST
+      url: "${LEDGER_BASE_URL:http://wiremock:8080}/ledger/settlements"
+      timeout_ms: 3000
+      retries: 2
+    transitions:
+      - target: COMPLETED_END
+
+  REJECTED_END:
+    type: end
+    terminal_status: FAILED
+
+  COMPLETED_END:
+    type: end
+    terminal_status: COMPLETED
