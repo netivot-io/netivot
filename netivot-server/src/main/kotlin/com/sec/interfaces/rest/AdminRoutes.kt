@@ -69,6 +69,25 @@ fun Route.adminRoutes(
     auditLogRepository: AuditLogRepository? = null,
     policyEvaluator: PolicyEvaluatorPort? = null
 ) {
+    suspend fun requirePolicy(
+        action: String,
+        resource: String,
+        principal: com.sec.infrastructure.security.AuthPrincipal?
+    ) {
+        if (policyEvaluator != null) {
+            val decision = policyEvaluator.evaluate(
+                PolicyInput(
+                    actor = principal?.subject ?: "anonymous",
+                    tenantId = principal?.tenantId ?: "default",
+                    action = action,
+                    resource = resource,
+                    roles = principal?.roles?.map { it.name }?.toSet() ?: emptySet()
+                )
+            )
+            if (!decision.allowed) throw SecurityException(decision.reason ?: "Policy denied")
+        }
+    }
+
     route("/v1/admin") {
         get("/stats") {
             val workflowName = call.request.queryParameters["workflow"]?.takeIf { it.isNotBlank() }
@@ -113,18 +132,7 @@ fun Route.adminRoutes(
             val executionId = parseUuid(call.parameters["executionId"])
             val principal = call.attributes.getOrNull(AuthPrincipalKey)
             val tenantId = principal?.tenantId
-            if (policyEvaluator != null) {
-                val decision = policyEvaluator.evaluate(
-                    PolicyInput(
-                        actor = principal?.subject ?: "anonymous",
-                        tenantId = tenantId ?: "default",
-                        action = "FORCE_COMPENSATE",
-                        resource = "execution:$executionId",
-                        roles = principal?.roles?.map { it.name }?.toSet() ?: emptySet()
-                    )
-                )
-                if (!decision.allowed) throw SecurityException(decision.reason ?: "Policy denied")
-            }
+            requirePolicy("FORCE_COMPENSATE", "execution:$executionId", principal)
             val raw = call.receiveText()
             val req = if (raw.isBlank()) ForceCompensateRequest() else json.decodeFromString(ForceCompensateRequest.serializer(), raw)
             val updated = adminOperationsUseCase.forceCompensate(executionId, req.reason, tenantId)
@@ -145,6 +153,7 @@ fun Route.adminRoutes(
             val executionId = parseUuid(call.parameters["executionId"])
             val principal = call.attributes.getOrNull(AuthPrincipalKey)
             val tenantId = principal?.tenantId
+            requirePolicy("RETRY_EXECUTION", "execution:$executionId", principal)
             val updated = adminOperationsUseCase.retryExecution(executionId, tenantId)
             auditLogRepository?.record(
                 AuditEntry(
@@ -162,6 +171,7 @@ fun Route.adminRoutes(
             val workflowName = call.request.queryParameters["workflow"]?.takeIf { it.isNotBlank() }
             val principal = call.attributes.getOrNull(AuthPrincipalKey)
             val tenantId = principal?.tenantId
+            requirePolicy("REPLAY_COMPENSATION_FAILED", "workflow:${workflowName ?: "*"}", principal)
             val limit = call.request.queryParameters["limit"]?.toIntOrNull() ?: 50
             val replayed = adminOperationsUseCase.replayCompensationFailed(workflowName, tenantId, limit)
             auditLogRepository?.record(
@@ -208,6 +218,7 @@ fun Route.adminRoutes(
                 throw SecurityException("Global outbox DLQ replay requires platform admin ('default')")
             }
             val idParam = call.request.queryParameters["id"]?.takeIf { it.isNotBlank() }?.let { parseUuid(it) }
+            requirePolicy("REPLAY_OUTBOX_DLQ", "outbox:${idParam ?: "*"}", principal)
             val limit = call.request.queryParameters["limit"]?.toIntOrNull() ?: 100
             val count = adminOperationsUseCase.replayDeadLetteredOutbox(idParam, limit)
             auditLogRepository?.record(

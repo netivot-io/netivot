@@ -31,14 +31,22 @@ fun Route.docsRoutes() {
               <div id="swagger-ui"></div>
               <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
               <script>
-                window.onload = () => {
-                  SwaggerUIBundle({
-                    url: '/openapi.yaml',
-                    dom_id: '#swagger-ui',
-                    persistAuthorization: true,
-                    filter: true,
-                    displayRequestDuration: true
-                  });
+                window.onload = async () => {
+                  if (typeof SwaggerUIBundle !== 'undefined') {
+                    SwaggerUIBundle({
+                      url: '/openapi.yaml',
+                      dom_id: '#swagger-ui',
+                      persistAuthorization: true,
+                      filter: true,
+                      displayRequestDuration: true
+                    });
+                  } else {
+                    const el = document.getElementById('swagger-ui');
+                    const spec = await fetch('/openapi.yaml').then(r => r.text());
+                    el.style.cssText = 'font-family:monospace;background:#090d16;color:#e2e8f0;padding:24px;min-height:100vh;';
+                    el.innerHTML = '<h2>OpenAPI 3.1 (Air-Gap Offline Spec)</h2><p><a href="/openapi.yaml" style="color:#38bdf8">Download openapi.yaml</a></p><pre style="white-space:pre-wrap;background:#0c1220;padding:16px;border-radius:8px;overflow:auto;"></pre>';
+                    el.querySelector('pre').textContent = spec;
+                  }
                 };
               </script>
             </body>
@@ -71,10 +79,20 @@ fun Route.docsRoutes() {
               <div id="asyncapi"></div>
               <script src="https://unpkg.com/@asyncapi/react-component@1/browser/standalone/index.js"></script>
               <script>
-                AsyncApiStandalone.render({
-                  schema: { url: '/asyncapi.yaml', options: { method: 'GET' } },
-                  config: { show: { sidebar: true } }
-                }, document.getElementById('asyncapi'));
+                window.onload = async () => {
+                  const target = document.getElementById('asyncapi');
+                  if (typeof AsyncApiStandalone !== 'undefined') {
+                    AsyncApiStandalone.render({
+                      schema: { url: '/asyncapi.yaml', options: { method: 'GET' } },
+                      config: { show: { sidebar: true } }
+                    }, target);
+                  } else {
+                    const spec = await fetch('/asyncapi.yaml').then(r => r.text());
+                    target.style.cssText = 'font-family:monospace;background:#090d16;color:#e2e8f0;padding:24px;min-height:100vh;';
+                    target.innerHTML = '<h2>AsyncAPI 3.0 (Air-Gap Offline Spec)</h2><p><a href="/asyncapi.yaml" style="color:#38bdf8">Download asyncapi.yaml</a></p><pre style="white-space:pre-wrap;background:#0c1220;padding:16px;border-radius:8px;overflow:auto;"></pre>';
+                    target.querySelector('pre').textContent = spec;
+                  }
+                };
               </script>
             </body>
             </html>
