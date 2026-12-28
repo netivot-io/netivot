@@ -1,0 +1,28 @@
+/* Netivot Brand Design Tokens */
+:root {
+  /* Core Brand Gradient */
+  --netivot-violet: #7C3AED;
+  --netivot-indigo: #4F46E5;
+  --netivot-blue: #2563EB;
+  --netivot-cyan: #06B6D4;
+  --netivot-mint: #10B981;
+  --netivot-gradient: linear-gradient(135deg, #7C3AED 0%, #2563EB 45%, #06B6D4 78%, #10B981 100%);
+
+  /* Neutrals (Dark Theme / Admin Console Default) */
+  --netivot-bg-dark: #0B1017;
+  --netivot-surface-dark: #111827;
+  --netivot-border-dark: #1F2937;
+  --netivot-text-primary-dark: #F8FAFC;
+  --netivot-text-secondary-dark: #94A3B8;
+
+  /* Neutrals (Light Theme / Docs) */
+  --netivot-bg-light: #F8FAFC;
+  --netivot-surface-light: #FFFFFF;
+  --netivot-border-light: #E2E8F0;
+  --netivot-text-primary-light: #0F172A;
+  --netivot-text-secondary-light: #475569;
+
+  /* Typography */
+  --netivot-font-sans: 'Inter', 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --netivot-font-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, monospace;
+}

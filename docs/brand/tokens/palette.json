@@ -1,0 +1,32 @@
+{
+  "brand": "Netivot",
+  "tagline": "PostgreSQL-Native Declarative Saga Engine",
+  "colors": {
+    "primary": {
+      "violet": "#7C3AED",
+      "indigo": "#4F46E5",
+      "blue": "#2563EB",
+      "cyan": "#06B6D4",
+      "mint": "#10B981"
+    },
+    "dark": {
+      "background": "#0B1017",
+      "surface": "#111827",
+      "border": "#1F2937",
+      "textPrimary": "#F8FAFC",
+      "textSecondary": "#94A3B8"
+    },
+    "light": {
+      "background": "#F8FAFC",
+      "surface": "#FFFFFF",
+      "border": "#E2E8F0",
+      "textPrimary": "#0F172A",
+      "textSecondary": "#475569"
+    }
+  },
+  "typography": {
+    "display": "Plus Jakarta Sans / Inter Bold",
+    "body": "Inter",
+    "mono": "JetBrains Mono"
+  }
+}
