@@ -13,6 +13,8 @@ service SagaCoordinatorService {
   rpc HeartbeatTask(HeartbeatTaskRequest) returns (HeartbeatTaskResponse);
   rpc CompleteTask(CompleteTaskRequest) returns (ExecutionSnapshot);
   rpc FailTask(FailTaskRequest) returns (ExecutionSnapshot);
+  rpc UpdateWorkflow(UpdateWorkflowRequest) returns (ExecutionSnapshot);
+  rpc QueryWorkflow(QueryWorkflowRequest) returns (QueryWorkflowResponse);
 }
 
 message StartExecutionRequest {
@@ -97,4 +99,25 @@ message FailTaskRequest {
   string task_id = 1;
   string task_token = 2;
   string error_message = 3;
+}
+
+message UpdateWorkflowRequest {
+  string execution_id = 1;
+  string event = 2;
+  string tenant_id = 3;
+  string idempotency_key = 4;
+  string data_json = 5;
+}
+
+message QueryWorkflowRequest {
+  string execution_id = 1;
+  string tenant_id = 2;
+  string expression = 3;
+}
+
+message QueryWorkflowResponse {
+  string execution_id = 1;
+  string current_state = 2;
+  string status = 3;
+  string result_json = 4;
 }

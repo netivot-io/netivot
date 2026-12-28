@@ -8,6 +8,7 @@ enum class StateType {
     CHILD_WORKFLOW,
     MAP,
     HUMAN_TASK,
+    CONTINUE_AS_NEW,
     END
 }
 
@@ -66,7 +67,8 @@ data class StateNode(
     val itemsPath: String? = null,
     val maxConcurrency: Int? = null,
     val humanTask: HumanTaskSpec? = null,
-    val boundaryEvents: List<BoundaryEventSpec> = emptyList()
+    val boundaryEvents: List<BoundaryEventSpec> = emptyList(),
+    val carryOverFields: List<String> = emptyList()
 )
 
 data class InputPropertySchema(

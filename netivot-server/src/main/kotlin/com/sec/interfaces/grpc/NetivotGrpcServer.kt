@@ -3,6 +3,7 @@ package com.sec.interfaces.grpc
 import com.sec.application.usecase.ResumeAsyncWorkflowUseCase
 import com.sec.application.usecase.StartWorkflowUseCase
 import com.sec.contracts.ExecutionDetailsResponse
+import com.sec.domain.engine.ConditionEvaluator
 import com.sec.domain.model.ExecutionNotFoundException
 import com.sec.domain.model.InvalidExecutionStateException
 import com.sec.domain.model.OptimisticLockException
@@ -91,13 +92,30 @@ data class GrpcTaskTokenRequest(
     val errorMessage: String? = null
 )
 
+@Serializable
+data class GrpcUpdateRequest(
+    val executionId: String,
+    val event: String,
+    val tenantId: String = "default",
+    val idempotencyKey: String? = null,
+    val data: JsonObject = JsonObject(emptyMap())
+)
+
+@Serializable
+data class GrpcQueryRequest(
+    val executionId: String,
+    val tenantId: String = "default",
+    val expression: String
+)
+
 class NetivotGrpcService(
     private val startWorkflowUseCase: StartWorkflowUseCase,
     private val resumeAsyncWorkflowUseCase: ResumeAsyncWorkflowUseCase,
     private val executionRepository: ExecutionRepository,
     private val json: Json = Json { ignoreUnknownKeys = true; encodeDefaults = true },
     maxConcurrentRpcs: Int = 64,
-    private val taskQueueRepository: TaskQueueRepository? = null
+    private val taskQueueRepository: TaskQueueRepository? = null,
+    private val conditionEvaluator: ConditionEvaluator = ConditionEvaluator()
 ) : BindableService {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -368,6 +386,75 @@ class NetivotGrpcService(
                 }
             )
             .addMethod(
+                UPDATE_METHOD,
+                ServerCalls.asyncUnaryCall { raw, observer ->
+                    if (!rpcSemaphore.tryAcquire()) {
+                        observer.onError(Status.RESOURCE_EXHAUSTED.withDescription("Too many concurrent gRPC requests").asRuntimeException())
+                        return@asyncUnaryCall
+                    }
+                    val principal = AUTH_PRINCIPAL_CTX_KEY.get()
+                    scope.launch {
+                        try {
+                            if (principal != null && SecRole.SEC_EXECUTOR !in principal.roles && SecRole.SEC_ADMIN !in principal.roles) {
+                                throw SecurityException("Insufficient role for UpdateWorkflow")
+                            }
+                            val req = json.decodeFromString(GrpcUpdateRequest.serializer(), raw)
+                            val tenantId = resolveEffectiveTenant(req.tenantId, principal)
+                            val execId = UUID.fromString(req.executionId)
+                            val exec = executionRepository.findById(execId)
+                                ?.takeIf { it.tenantId == tenantId }
+                                ?: throw ExecutionNotFoundException("Execution '$execId' not found")
+                            val updated = resumeAsyncWorkflowUseCase.execute(
+                                correlationId = exec.correlationId,
+                                event = req.event,
+                                data = req.data,
+                                idempotencyKey = req.idempotencyKey,
+                                tenantId = tenantId
+                            )
+                            observer.onNext(json.encodeToString(com.sec.contracts.ExecutionSnapshotResponse.serializer(), updated.toSnapshotResponse()))
+                            observer.onCompleted()
+                        } catch (e: Exception) {
+                            observer.onError(mapGrpcError(e))
+                        } finally {
+                            rpcSemaphore.release()
+                        }
+                    }
+                }
+            )
+            .addMethod(
+                QUERY_METHOD,
+                ServerCalls.asyncUnaryCall { raw, observer ->
+                    if (!rpcSemaphore.tryAcquire()) {
+                        observer.onError(Status.RESOURCE_EXHAUSTED.withDescription("Too many concurrent gRPC requests").asRuntimeException())
+                        return@asyncUnaryCall
+                    }
+                    val principal = AUTH_PRINCIPAL_CTX_KEY.get()
+                    scope.launch {
+                        try {
+                            val req = json.decodeFromString(GrpcQueryRequest.serializer(), raw)
+                            val tenantId = resolveEffectiveTenant(req.tenantId, principal)
+                            val execId = UUID.fromString(req.executionId)
+                            val exec = executionRepository.findById(execId)
+                                ?.takeIf { it.tenantId == tenantId }
+                                ?: throw ExecutionNotFoundException("Execution '$execId' not found")
+                            val result = conditionEvaluator.evaluateValue(req.expression, exec.contextData)
+                            val resp = com.sec.interfaces.rest.QueryWorkflowHttpResponse(
+                                executionId = exec.id.toString(),
+                                currentState = exec.currentState,
+                                status = exec.status.name,
+                                result = result
+                            )
+                            observer.onNext(json.encodeToString(com.sec.interfaces.rest.QueryWorkflowHttpResponse.serializer(), resp))
+                            observer.onCompleted()
+                        } catch (e: Exception) {
+                            observer.onError(mapGrpcError(e))
+                        } finally {
+                            rpcSemaphore.release()
+                        }
+                    }
+                }
+            )
+            .addMethod(
                 FAIL_TASK_METHOD,
                 ServerCalls.asyncUnaryCall { raw, observer ->
                     if (!rpcSemaphore.tryAcquire()) {
@@ -405,6 +492,75 @@ class NetivotGrpcService(
                                 tenantId = task.tenantId
                             )
                             observer.onNext(json.encodeToString(com.sec.contracts.ExecutionSnapshotResponse.serializer(), updated.toSnapshotResponse()))
+                            observer.onCompleted()
+                        } catch (e: Exception) {
+                            observer.onError(mapGrpcError(e))
+                        } finally {
+                            rpcSemaphore.release()
+                        }
+                    }
+                }
+            )
+            .addMethod(
+                UPDATE_METHOD,
+                ServerCalls.asyncUnaryCall { raw, observer ->
+                    if (!rpcSemaphore.tryAcquire()) {
+                        observer.onError(Status.RESOURCE_EXHAUSTED.withDescription("Too many concurrent gRPC requests").asRuntimeException())
+                        return@asyncUnaryCall
+                    }
+                    val principal = AUTH_PRINCIPAL_CTX_KEY.get()
+                    scope.launch {
+                        try {
+                            if (principal != null && SecRole.SEC_EXECUTOR !in principal.roles && SecRole.SEC_ADMIN !in principal.roles) {
+                                throw SecurityException("Insufficient role for UpdateWorkflow")
+                            }
+                            val req = json.decodeFromString(GrpcUpdateRequest.serializer(), raw)
+                            val tenantId = resolveEffectiveTenant(req.tenantId, principal)
+                            val execId = UUID.fromString(req.executionId)
+                            val exec = executionRepository.findById(execId)
+                                ?.takeIf { it.tenantId == tenantId }
+                                ?: throw ExecutionNotFoundException("Execution '$execId' not found")
+                            val updated = resumeAsyncWorkflowUseCase.execute(
+                                correlationId = exec.correlationId,
+                                event = req.event,
+                                data = req.data,
+                                idempotencyKey = req.idempotencyKey,
+                                tenantId = tenantId
+                            )
+                            observer.onNext(json.encodeToString(com.sec.contracts.ExecutionSnapshotResponse.serializer(), updated.toSnapshotResponse()))
+                            observer.onCompleted()
+                        } catch (e: Exception) {
+                            observer.onError(mapGrpcError(e))
+                        } finally {
+                            rpcSemaphore.release()
+                        }
+                    }
+                }
+            )
+            .addMethod(
+                QUERY_METHOD,
+                ServerCalls.asyncUnaryCall { raw, observer ->
+                    if (!rpcSemaphore.tryAcquire()) {
+                        observer.onError(Status.RESOURCE_EXHAUSTED.withDescription("Too many concurrent gRPC requests").asRuntimeException())
+                        return@asyncUnaryCall
+                    }
+                    val principal = AUTH_PRINCIPAL_CTX_KEY.get()
+                    scope.launch {
+                        try {
+                            val req = json.decodeFromString(GrpcQueryRequest.serializer(), raw)
+                            val tenantId = resolveEffectiveTenant(req.tenantId, principal)
+                            val execId = UUID.fromString(req.executionId)
+                            val exec = executionRepository.findById(execId)
+                                ?.takeIf { it.tenantId == tenantId }
+                                ?: throw ExecutionNotFoundException("Execution '$execId' not found")
+                            val result = conditionEvaluator.evaluateValue(req.expression, exec.contextData)
+                            val resp = com.sec.interfaces.rest.QueryWorkflowHttpResponse(
+                                executionId = exec.id.toString(),
+                                currentState = exec.currentState,
+                                status = exec.status.name,
+                                result = result
+                            )
+                            observer.onNext(json.encodeToString(com.sec.interfaces.rest.QueryWorkflowHttpResponse.serializer(), resp))
                             observer.onCompleted()
                         } catch (e: Exception) {
                             observer.onError(mapGrpcError(e))
@@ -474,6 +630,20 @@ class NetivotGrpcService(
         val FAIL_TASK_METHOD: MethodDescriptor<String, String> = MethodDescriptor.newBuilder<String, String>()
             .setType(MethodDescriptor.MethodType.UNARY)
             .setFullMethodName(MethodDescriptor.generateFullMethodName(SERVICE_NAME, "FailTask"))
+            .setRequestMarshaller(UTF8_MARSHALLER)
+            .setResponseMarshaller(UTF8_MARSHALLER)
+            .build()
+
+        val UPDATE_METHOD: MethodDescriptor<String, String> = MethodDescriptor.newBuilder<String, String>()
+            .setType(MethodDescriptor.MethodType.UNARY)
+            .setFullMethodName(MethodDescriptor.generateFullMethodName(SERVICE_NAME, "UpdateWorkflow"))
+            .setRequestMarshaller(UTF8_MARSHALLER)
+            .setResponseMarshaller(UTF8_MARSHALLER)
+            .build()
+
+        val QUERY_METHOD: MethodDescriptor<String, String> = MethodDescriptor.newBuilder<String, String>()
+            .setType(MethodDescriptor.MethodType.UNARY)
+            .setFullMethodName(MethodDescriptor.generateFullMethodName(SERVICE_NAME, "QueryWorkflow"))
             .setRequestMarshaller(UTF8_MARSHALLER)
             .setResponseMarshaller(UTF8_MARSHALLER)
             .build()

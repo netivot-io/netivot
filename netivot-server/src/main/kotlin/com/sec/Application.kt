@@ -42,6 +42,7 @@ import com.sec.interfaces.rest.docsRoutes
 import com.sec.interfaces.rest.executionQueryRoutes
 import com.sec.interfaces.rest.featureFlagRoutes
 import com.sec.interfaces.rest.humanTaskAndStudioRoutes
+import com.sec.interfaces.rest.scheduleRoutes
 import com.sec.interfaces.rest.taskAndSignalRoutes
 import com.sec.interfaces.rest.tenantRoutes
 import com.sec.interfaces.rest.workflowRoutes
@@ -199,6 +200,7 @@ fun Application.secModule(
     val signalRepository = com.sec.infrastructure.persistence.PostgresSignalRepository(dataSource, appJson, settings.dataProtector)
     val messageBufferRepository = com.sec.infrastructure.persistence.PostgresMessageBufferRepository(dataSource, appJson, settings.dataProtector)
     val humanTaskRepository = com.sec.infrastructure.persistence.PostgresHumanTaskRepository(dataSource, appJson)
+    val scheduleRepository = com.sec.infrastructure.persistence.PostgresScheduleRepository(dataSource, appJson)
     val auditLogRepository = com.sec.infrastructure.persistence.PostgresAuditLogRepository(dataSource, appJson)
     runBlocking { runCatching { auditLogRepository.ensureNextMonthlyPartition() } }
     val tenantRateLimiter = com.sec.infrastructure.security.TenantRateLimiter(meterRegistry = prometheusRegistry)
@@ -261,6 +263,7 @@ fun Application.secModule(
     val reaperWorker = ReaperWorker(processStuckExecutionsUseCase, settings.reaperPollIntervalMs, settings.reaperStaleThresholdMs)
     val outboxWorker = OutboxPublisherWorker(outboxRepository, outboxDispatcher, settings.outboxPollIntervalMs)
     val retentionWorker = RetentionWorker(executionRepository, settings.retentionDays, outboxRepository = outboxRepository, auditLogRepository = auditLogRepository)
+    val scheduleWorker = com.sec.infrastructure.worker.ScheduleWorker(scheduleRepository, startWorkflowUseCase)
     val kafkaIngressWorker = if (settings.kafkaIngressEnabled && (settings.kafkaIngressConfig != null || settings.kafkaBootstrapServers != null)) {
         val cfg = settings.kafkaIngressConfig ?: KafkaIngressConfig(bootstrapServers = settings.kafkaBootstrapServers!!)
         KafkaIngressWorker(cfg, startWorkflowUseCase, resumeAsyncWorkflowUseCase, startSemaphore, appJson, resumeSemaphore = resumeSemaphore)
@@ -283,6 +286,7 @@ fun Application.secModule(
     if (settings.startReaperWorker) monitor.subscribe(ApplicationStarted) { reaperWorker.start() }
     if (settings.startOutboxWorker) monitor.subscribe(ApplicationStarted) { outboxWorker.start() }
     if (settings.startRetentionWorker) monitor.subscribe(ApplicationStarted) { retentionWorker.start() }
+    if (settings.startTimeoutWorker) monitor.subscribe(ApplicationStarted) { scheduleWorker.start() }
     if (kafkaIngressWorker != null) monitor.subscribe(ApplicationStarted) { kafkaIngressWorker.start() }
     if (gitOpsWatcher != null) monitor.subscribe(ApplicationStarted) { gitOpsWatcher.start() }
     if (grpcServer != null) monitor.subscribe(ApplicationStarted) { grpcServer.start() }
@@ -296,6 +300,7 @@ fun Application.secModule(
                     stopScope.launch(kotlinx.coroutines.Dispatchers.IO) { reaperWorker.stop() }
                     stopScope.launch(kotlinx.coroutines.Dispatchers.IO) { outboxWorker.stop() }
                     stopScope.launch(kotlinx.coroutines.Dispatchers.IO) { retentionWorker.stop() }
+                    stopScope.launch(kotlinx.coroutines.Dispatchers.IO) { scheduleWorker.stop() }
                     stopScope.launch(kotlinx.coroutines.Dispatchers.IO) { kafkaIngressWorker?.stop() }
                     stopScope.launch(kotlinx.coroutines.Dispatchers.IO) { gitOpsWatcher?.stop() }
                     stopScope.launch(kotlinx.coroutines.Dispatchers.IO) { grpcServer?.stop() }
@@ -389,7 +394,8 @@ fun Application.secModule(
             }
         }
         docsRoutes()
-        workflowRoutes(startWorkflowUseCase, resumeAsyncWorkflowUseCase, definitionRepository, appJson, tenantRateLimiter)
+        workflowRoutes(startWorkflowUseCase, resumeAsyncWorkflowUseCase, definitionRepository, appJson, tenantRateLimiter, executionRepository, conditionEvaluator)
+        scheduleRoutes(scheduleRepository, definitionRepository, startWorkflowUseCase, appJson)
         executionQueryRoutes(executionRepository)
         adminRoutes(adminOperationsUseCase, definitionRepository, appJson, auditLogRepository, policyEvaluator)
         taskAndSignalRoutes(taskQueueRepository, signalRepository, resumeAsyncWorkflowUseCase, executionRepository, adminOperationsUseCase, auditLogRepository, appJson)

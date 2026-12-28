@@ -103,7 +103,9 @@ data class YamlStateDto(
     @SerialName("human_task")
     val humanTask: YamlHumanTaskDto? = null,
     @SerialName("boundary_events")
-    val boundaryEvents: List<YamlBoundaryEventDto> = emptyList()
+    val boundaryEvents: List<YamlBoundaryEventDto> = emptyList(),
+    @SerialName("carry_over_fields")
+    val carryOverFields: List<String> = emptyList()
 )
 
 @Serializable
@@ -209,6 +211,7 @@ class YamlWorkflowLoader(
                 "child_workflow" -> StateType.CHILD_WORKFLOW
                 "map" -> StateType.MAP
                 "human_task" -> StateType.HUMAN_TASK
+                "continue_as_new" -> StateType.CONTINUE_AS_NEW
                 "end" -> StateType.END
                 else -> throw WorkflowValidationException(
                     "Unknown state type '${stateDto.type}' in state '$stateName' of workflow '${dto.name}'"
@@ -252,7 +255,8 @@ class YamlWorkflowLoader(
                 },
                 boundaryEvents = stateDto.boundaryEvents.map {
                     BoundaryEventSpec(event = it.event, target = it.target, interrupting = it.interrupting)
-                }
+                },
+                carryOverFields = stateDto.carryOverFields
             )
         }
 

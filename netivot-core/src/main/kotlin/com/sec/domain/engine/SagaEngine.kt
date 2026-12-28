@@ -71,6 +71,60 @@ class SagaEngine(
                 )
 
             when (node.type) {
+                StateType.CONTINUE_AS_NEW -> {
+                    val carryOver = if (node.carryOverFields.isNotEmpty()) {
+                        JsonObject(current.contextData.filterKeys { it in node.carryOverFields })
+                    } else {
+                        current.contextData
+                    }
+                    val now = Instant.now()
+                    val nextId = UuidV7.generate()
+                    val nextExec = Execution(
+                        id = nextId,
+                        workflowName = definition.name,
+                        workflowVersion = definition.version,
+                        idempotencyKey = "${current.id}:continue:v${current.version}",
+                        correlationId = "${current.correlationId}:cont:${current.version}",
+                        currentState = definition.initialState,
+                        status = ExecutionStatus.RUNNING,
+                        contextData = carryOver,
+                        traceId = current.traceId,
+                        tenantId = current.tenantId,
+                        version = 1L,
+                        createdAt = now,
+                        updatedAt = now,
+                        continuedFromExecutionId = current.id
+                    )
+                    val nextInitEvent = ExecutionEvent(
+                        id = UuidV7.generate(),
+                        executionId = nextId,
+                        sequenceNum = 1,
+                        stateName = definition.initialState,
+                        eventType = EventType.WORKFLOW_STARTED,
+                        payload = carryOver,
+                        createdAt = now
+                    )
+                    val persistedNext = executionRepository.create(nextExec, nextInitEvent)
+                    val completed = executionRepository.updateAndAppendEvent(
+                        execution = current.copy(
+                            status = ExecutionStatus.COMPLETED,
+                            timeoutAt = null,
+                            updatedAt = now,
+                            continuedToExecutionId = persistedNext.id
+                        ),
+                        stateName = node.name,
+                        eventType = EventType.WORKFLOW_COMPLETED,
+                        payload = buildJsonObject {
+                            put("continued_to_execution_id", JsonPrimitive(persistedNext.id.toString()))
+                        }
+                    )
+                    metrics.recordExecutionFinished(definition.name, ExecutionStatus.COMPLETED.name)
+                    if (persistedNext.status == ExecutionStatus.RUNNING) {
+                        runFromCurrentState(persistedNext, definition)
+                    }
+                    return completed
+                }
+
                 StateType.END -> {
                     val finalStatus = node.terminalStatus ?: ExecutionStatus.COMPLETED
                     val eventType = if (finalStatus == ExecutionStatus.COMPLETED) {

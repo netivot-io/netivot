@@ -20,5 +20,7 @@ data class Execution(
     val createdAt: Instant,
     val updatedAt: Instant,
     val parentExecutionId: UUID? = null,
-    val parentStateName: String? = null
+    val parentStateName: String? = null,
+    val continuedFromExecutionId: UUID? = null,
+    val continuedToExecutionId: UUID? = null
 )

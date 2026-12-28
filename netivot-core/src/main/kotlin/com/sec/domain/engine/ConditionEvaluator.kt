@@ -30,6 +30,12 @@ class ConditionEvaluator(
         .setResultType(SimpleType.BOOL)
         .build()
 
+    private val dynCompiler = CelCompilerFactory.standardCelCompilerBuilder()
+        .addVar("payload", MapType.create(SimpleType.STRING, SimpleType.DYN))
+        .addVar("flags", MapType.create(SimpleType.STRING, SimpleType.DYN))
+        .setResultType(SimpleType.DYN)
+        .build()
+
     private val runtime = CelRuntimeFactory.standardCelRuntimeBuilder().build()
 
     // Lock-free fast-path reads via ConcurrentHashMap, bounded eviction via LRU order set
@@ -66,6 +72,34 @@ class ConditionEvaluator(
 
     fun evaluate(expression: String, contextData: JsonObject): Boolean {
         return evaluatePrepared(expression, preparePayload(contextData))
+    }
+
+    fun evaluateValue(expression: String, contextData: JsonObject): JsonElement {
+        if (expression.length > maxExpressionLength) {
+            throw ConditionEvaluationException(
+                "CEL expression length (${expression.length}) exceeds max ($maxExpressionLength)"
+            )
+        }
+        return try {
+            val ast = dynCompiler.compile(expression).ast
+            val program = runtime.createProgram(ast)
+            val result = program.eval(mapOf("payload" to preparePayload(contextData), "flags" to emptyMap<String, Any?>()))
+            toJsonElement(result)
+        } catch (e: CelValidationException) {
+            throw ConditionEvaluationException("Invalid CEL query '$expression': ${e.message}", e)
+        } catch (e: CelEvaluationException) {
+            throw ConditionEvaluationException("Failed to evaluate CEL query '$expression': ${e.message}", e)
+        }
+    }
+
+    private fun toJsonElement(value: Any?): JsonElement = when (value) {
+        null -> JsonNull
+        is Boolean -> JsonPrimitive(value)
+        is Number -> JsonPrimitive(value)
+        is String -> JsonPrimitive(value)
+        is Map<*, *> -> JsonObject(value.entries.associate { (k, v) -> k.toString() to toJsonElement(v) })
+        is Iterable<*> -> JsonArray(value.map { toJsonElement(it) })
+        else -> JsonPrimitive(value.toString())
     }
 
     fun evaluatePrepared(expression: String, preparedPayload: Map<String, Any?>): Boolean {

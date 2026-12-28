@@ -27,10 +27,10 @@ class GraphValidator(
             )
         }
 
-        // 2. Verify at least one END state exists (O(1) auxiliary space)
-        if (definition.states.values.none { it.type == StateType.END }) {
+        // 2. Verify at least one END or CONTINUE_AS_NEW state exists (O(1) auxiliary space)
+        if (definition.states.values.none { it.type == StateType.END || it.type == StateType.CONTINUE_AS_NEW }) {
             throw WorkflowValidationException(
-                "Workflow '${definition.name}' must contain at least one state with type: end"
+                "Workflow '${definition.name}' must contain at least one state with type: end or continue_as_new"
             )
         }
 
@@ -119,9 +119,11 @@ class GraphValidator(
                 }
             }
 
-            if (node.type == StateType.END && (node.transitions.isNotEmpty() || node.onTimeout != null || node.boundaryEvents.isNotEmpty())) {
+            if ((node.type == StateType.END || node.type == StateType.CONTINUE_AS_NEW) &&
+                (node.transitions.isNotEmpty() || node.onTimeout != null || node.boundaryEvents.isNotEmpty())
+            ) {
                 throw WorkflowValidationException(
-                    "Workflow '${definition.name}' end state '$stateName' must not declare transitions, on_timeout, or boundary_events"
+                    "Workflow '${definition.name}' terminal/handoff state '$stateName' must not declare transitions, on_timeout, or boundary_events"
                 )
             }
             for (boundary in node.boundaryEvents) {
@@ -220,7 +222,7 @@ class GraphValidator(
         while (queue.isNotEmpty()) {
             val stateName = queue.removeFirst()
             val node = definition.states[stateName] ?: continue
-            var canTerminateDirectly = node.type == StateType.END
+            var canTerminateDirectly = node.type == StateType.END || node.type == StateType.CONTINUE_AS_NEW
 
             for (transition in node.transitions) {
                 val target = transition.target
