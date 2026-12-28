@@ -227,6 +227,14 @@
             </svg>
             Tenants
           </button>
+          <button onclick="switchView('schedules')" id="nav-schedules"
+            class="nav-item w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium text-slate-400 hover:text-slate-100 hover:bg-slate-800/60 border border-transparent transition-colors">
+            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            Cron Schedules
+          </button>
 
           <div class="pt-3 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">Contracts
             &amp; Specs</div>
@@ -614,6 +622,50 @@
               class="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white">Start
               Execution</button>
           </div>
+        </div>
+      </main>
+
+      <!-- VIEW: CRON SCHEDULES -->
+      <main id="view-schedules" class="hidden flex-1 p-4 lg:p-6 space-y-5 max-w-[1600px] w-full mx-auto">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 class="text-lg font-semibold text-white tracking-tight">Declarative Cron Schedules</h1>
+            <p class="text-xs text-slate-400 mt-0.5">Manage recurring workflow triggers backed by PostgreSQL SKIP LOCKED.</p>
+          </div>
+          <button onclick="loadSchedulesView()"
+            class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700">Refresh</button>
+        </div>
+
+        <div class="rounded-xl bg-[#0c1220] border border-slate-800/90 p-4 space-y-3">
+          <div class="text-xs font-semibold text-slate-300 uppercase tracking-wider">Create Schedule</div>
+          <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+            <input id="schedWorkflow" type="text" placeholder="Workflow name (e.g. pix-cashout)"
+              class="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100" />
+            <input id="schedCron" type="text" placeholder="Cron (e.g. */5 * * * *)"
+              class="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100 font-mono" />
+            <input id="schedTz" type="text" value="UTC" placeholder="Timezone (UTC)"
+              class="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100 font-mono" />
+            <button onclick="createSchedule()"
+              class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold">+ Create Schedule</button>
+          </div>
+          <textarea id="schedPayload" rows="2" placeholder='{"amount": 100.0}'
+            class="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-100 font-mono">{}</textarea>
+        </div>
+
+        <div class="rounded-xl bg-[#0c1220] border border-slate-800/90 overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="bg-slate-900/70 text-slate-400 uppercase text-[10px] border-b border-slate-800">
+              <tr>
+                <th class="px-4 py-2.5">Workflow</th>
+                <th class="px-4 py-2.5">Cron / TZ</th>
+                <th class="px-4 py-2.5">Status</th>
+                <th class="px-4 py-2.5">Next Run</th>
+                <th class="px-4 py-2.5">Last Run</th>
+                <th class="px-4 py-2.5 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="schedulesBody" class="divide-y divide-slate-800/70 text-slate-200"></tbody>
+          </table>
         </div>
       </main>
 
@@ -1879,7 +1931,7 @@ states:
         showToast('Access restricted for your current role', 'error');
         return;
       }
-      ['executions', 'observability', 'workflows', 'simulate', 'tasks', 'tenants', 'flags', 'dlq', 'inbox', 'studio'].forEach(v => {
+      ['executions', 'observability', 'workflows', 'simulate', 'tasks', 'tenants', 'schedules', 'flags', 'dlq', 'inbox', 'studio'].forEach(v => {
         const el = document.getElementById('view-' + v);
         if (el) el.classList.toggle('hidden', v !== view);
         const nav = document.getElementById('nav-' + v);
@@ -1897,9 +1949,104 @@ states:
       if (view === 'observability') loadObservabilityView();
       if (view === 'workflows') loadWorkflowsView();
       if (view === 'tenants') loadTenantsView();
+      if (view === 'schedules') loadSchedulesView();
       if (view === 'flags') loadFlagsAndRolloutsView();
       if (view === 'dlq') loadDlqAndAuditView();
       if (view === 'inbox') loadInboxView();
+    }
+
+    async function loadSchedulesView() {
+      const body = document.getElementById('schedulesBody');
+      if (!body) return;
+      const tenant = document.getElementById('filterTenant')?.value?.trim();
+      try {
+        const list = await apiFetch('/v1/schedules', { headers: tenant ? { 'X-Tenant-Id': tenant } : {} });
+        const items = Array.isArray(list) ? list : [];
+        if (items.length === 0) {
+          body.innerHTML = '<tr><td colspan="6" class="px-4 py-6 text-center text-slate-500">No schedules configured.</td></tr>';
+          return;
+        }
+        body.innerHTML = items.map(s => `
+          <tr class="hover:bg-slate-900/40">
+            <td class="px-4 py-2.5 font-medium text-white">${escapeHtml(s.workflow_name)}</td>
+            <td class="px-4 py-2.5 font-mono text-sky-300">${escapeHtml(s.cron_expression)} <span class="text-slate-500">(${escapeHtml(s.timezone)})</span></td>
+            <td class="px-4 py-2.5">${s.enabled
+              ? '<span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-semibold">ENABLED</span>'
+              : '<span class="px-2 py-0.5 rounded bg-slate-700/60 text-slate-300 text-[10px] font-semibold">PAUSED</span>'}</td>
+            <td class="px-4 py-2.5 font-mono text-[11px] text-slate-300">${escapeHtml(s.next_run_at || '—')}</td>
+            <td class="px-4 py-2.5 font-mono text-[11px] text-slate-400">${escapeHtml(s.last_run_at || '—')}</td>
+            <td class="px-4 py-2.5 text-right space-x-1.5">
+              <button onclick="toggleScheduleEnabled('${escapeHtml(s.id)}', ${!s.enabled})" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-[11px]">${s.enabled ? 'Pause' : 'Resume'}</button>
+              <button onclick="triggerScheduleNow('${escapeHtml(s.id)}')" class="px-2 py-1 rounded bg-sky-600/80 hover:bg-sky-500 text-white text-[11px]">Trigger</button>
+              <button onclick="deleteSchedule('${escapeHtml(s.id)}')" class="px-2 py-1 rounded bg-rose-600/80 hover:bg-rose-500 text-white text-[11px]">Delete</button>
+            </td>
+          </tr>`).join('');
+      } catch (e) {
+        showToast('Failed to load schedules: ' + e.message, 'error');
+      }
+    }
+
+    async function createSchedule() {
+      const wf = document.getElementById('schedWorkflow')?.value?.trim();
+      const cron = document.getElementById('schedCron')?.value?.trim();
+      const tz = document.getElementById('schedTz')?.value?.trim() || 'UTC';
+      const rawPayload = document.getElementById('schedPayload')?.value?.trim() || '{}';
+      const tenant = document.getElementById('filterTenant')?.value?.trim();
+      if (!wf || !cron) { showToast('Workflow and cron expression are required', 'error'); return; }
+      try {
+        const payloadObj = JSON.parse(rawPayload);
+        await apiFetch('/v1/schedules', {
+          method: 'POST',
+          headers: Object.assign({ 'Content-Type': 'application/json' }, tenant ? { 'X-Tenant-Id': tenant } : {}),
+          body: JSON.stringify({ workflow_name: wf, cron_expression: cron, timezone: tz, payload_template: payloadObj })
+        });
+        showToast('Schedule created', 'success');
+        loadSchedulesView();
+      } catch (e) {
+        showToast('Create schedule failed: ' + e.message, 'error');
+      }
+    }
+
+    async function toggleScheduleEnabled(id, enable) {
+      const tenant = document.getElementById('filterTenant')?.value?.trim();
+      try {
+        await apiFetch(`/v1/schedules/${encodeURIComponent(id)}/${enable ? 'resume' : 'pause'}`, {
+          method: 'POST',
+          headers: tenant ? { 'X-Tenant-Id': tenant } : {}
+        });
+        showToast(enable ? 'Schedule resumed' : 'Schedule paused', 'success');
+        loadSchedulesView();
+      } catch (e) {
+        showToast('Action failed: ' + e.message, 'error');
+      }
+    }
+
+    async function triggerScheduleNow(id) {
+      const tenant = document.getElementById('filterTenant')?.value?.trim();
+      try {
+        await apiFetch(`/v1/schedules/${encodeURIComponent(id)}/trigger`, {
+          method: 'POST',
+          headers: tenant ? { 'X-Tenant-Id': tenant } : {}
+        });
+        showToast('Schedule triggered', 'success');
+        loadSchedulesView();
+      } catch (e) {
+        showToast('Trigger failed: ' + e.message, 'error');
+      }
+    }
+
+    async function deleteSchedule(id) {
+      const tenant = document.getElementById('filterTenant')?.value?.trim();
+      try {
+        await apiFetch(`/v1/schedules/${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+          headers: tenant ? { 'X-Tenant-Id': tenant } : {}
+        });
+        showToast('Schedule deleted', 'success');
+        loadSchedulesView();
+      } catch (e) {
+        showToast('Delete failed: ' + e.message, 'error');
+      }
     }
 
     async function loadInboxView() {
