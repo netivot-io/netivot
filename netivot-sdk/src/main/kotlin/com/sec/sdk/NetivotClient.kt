@@ -366,6 +366,46 @@ class NetivotClient private constructor(
         }
     }
 
+    suspend fun updateWorkflow(
+        workflowName: String,
+        executionId: UUID,
+        event: String,
+        data: JsonObject = JsonObject(emptyMap()),
+        idempotencyKey: String? = null,
+        tenantId: String? = null
+    ): ExecutionSnapshotResponse {
+        val effectiveTenant = tenantId?.takeIf { it.isNotBlank() } ?: this.tenantId
+        val key = idempotencyKey ?: UUID.randomUUID().toString()
+        return executeWithRetry {
+            httpClient.request("$baseUrl/v1/workflows/${workflowName.encodeURLPathPart()}/executions/$executionId/update") {
+                method = HttpMethod.Post
+                contentType(ContentType.Application.Json)
+                header("Idempotency-Key", key)
+                header("X-Tenant-Id", effectiveTenant)
+                if (!bearerToken.isNullOrBlank()) header("Authorization", "Bearer $bearerToken")
+                setBody(ResumeRequest(event = event, data = data))
+            }
+        }
+    }
+
+    suspend fun queryWorkflow(
+        workflowName: String,
+        executionId: UUID,
+        expression: String,
+        tenantId: String? = null
+    ): JsonObject {
+        val effectiveTenant = tenantId?.takeIf { it.isNotBlank() } ?: this.tenantId
+        return executeWithRetry {
+            httpClient.request("$baseUrl/v1/workflows/${workflowName.encodeURLPathPart()}/executions/$executionId/query") {
+                method = HttpMethod.Post
+                contentType(ContentType.Application.Json)
+                header("X-Tenant-Id", effectiveTenant)
+                if (!bearerToken.isNullOrBlank()) header("Authorization", "Bearer $bearerToken")
+                setBody(kotlinx.serialization.json.buildJsonObject { put("expression", kotlinx.serialization.json.JsonPrimitive(expression)) })
+            }
+        }
+    }
+
     private suspend inline fun <reified T> executeWithRetry(crossinline block: suspend () -> HttpResponse): T {
         var attempt = 0
         while (true) {
