@@ -68,8 +68,14 @@
     }
 
     :root {
-      --bg-canvas: #070b14;
-      --bg-surface: #0c1220;
+      --netivot-violet: #7C3AED;
+      --netivot-indigo: #4F46E5;
+      --netivot-blue: #2563EB;
+      --netivot-cyan: #06B6D4;
+      --netivot-mint: #10B981;
+      --netivot-gradient: linear-gradient(135deg, #7C3AED 0%, #2563EB 45%, #06B6D4 78%, #10B981 100%);
+      --bg-canvas: #0B1017;
+      --bg-surface: #111827;
       --bg-card: #0e1526;
       --border-subtle: rgba(148, 163, 184, 0.14);
     }
@@ -251,7 +257,8 @@
         <div class="px-2.5 py-2 rounded-lg bg-slate-900/70 border border-slate-800/90 space-y-1 text-[11px]">
           <div class="flex items-center justify-between gap-1">
             <span id="authSubjectLabel" class="font-medium text-slate-200 truncate">Checking auth...</span>
-            <span id="authRoleBadge" class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-800 text-slate-400">—</span>
+            <span id="authRoleBadge"
+              class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-800 text-slate-400">—</span>
           </div>
           <div class="flex items-center justify-between text-[10px] text-slate-400 font-mono">
             <span id="authTenantLabel">tenant: —</span>
