@@ -1,5 +1,7 @@
 package com.sec.domain.model
 
+import kotlinx.serialization.json.JsonObject
+
 enum class StateType {
     TASK,
     ASYNC_WAIT,
@@ -8,9 +10,27 @@ enum class StateType {
     CHILD_WORKFLOW,
     MAP,
     HUMAN_TASK,
+    DECISION,
     CONTINUE_AS_NEW,
     END
 }
+
+enum class DecisionHitPolicy {
+    FIRST,
+    COLLECT
+}
+
+data class DecisionRule(
+    val condition: String? = null,
+    val output: JsonObject = JsonObject(emptyMap()),
+    val target: String? = null
+)
+
+data class DecisionSpec(
+    val hitPolicy: DecisionHitPolicy = DecisionHitPolicy.FIRST,
+    val rules: List<DecisionRule> = emptyList(),
+    val defaultTarget: String? = null
+)
 
 data class RetryPolicySpec(
     val maxAttempts: Int = 1,
@@ -68,7 +88,8 @@ data class StateNode(
     val maxConcurrency: Int? = null,
     val humanTask: HumanTaskSpec? = null,
     val boundaryEvents: List<BoundaryEventSpec> = emptyList(),
-    val carryOverFields: List<String> = emptyList()
+    val carryOverFields: List<String> = emptyList(),
+    val decision: DecisionSpec? = null
 )
 
 data class InputPropertySchema(
@@ -93,7 +114,8 @@ data class WorkflowDefinition(
     val checksumSha256: String,
     val rawYaml: String,
     val inputSchema: InputSchema? = null,
-    val boundaryEvents: List<BoundaryEventSpec> = emptyList()
+    val boundaryEvents: List<BoundaryEventSpec> = emptyList(),
+    val searchAttributes: Map<String, String> = emptyMap()
 ) {
     companion object {
         const val COMPENSATE_TARGET = "COMPENSATE"

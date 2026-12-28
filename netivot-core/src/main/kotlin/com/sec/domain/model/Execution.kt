@@ -22,5 +22,8 @@ data class Execution(
     val parentExecutionId: UUID? = null,
     val parentStateName: String? = null,
     val continuedFromExecutionId: UUID? = null,
-    val continuedToExecutionId: UUID? = null
+    val continuedToExecutionId: UUID? = null,
+    val definitionChecksum: String? = null,
+    val versioningMode: String = "PINNED",
+    val searchAttributes: JsonObject = JsonObject(emptyMap())
 )

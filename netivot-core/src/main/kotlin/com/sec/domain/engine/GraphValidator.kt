@@ -119,6 +119,44 @@ class GraphValidator(
                 }
             }
 
+            if (node.type == StateType.DECISION) {
+                val dec = node.decision ?: throw WorkflowValidationException(
+                    "Workflow '${definition.name}' decision state '$stateName' must declare a decision block"
+                )
+                if (dec.rules.isEmpty() && dec.defaultTarget == null) {
+                    throw WorkflowValidationException(
+                        "Workflow '${definition.name}' decision state '$stateName' must declare at least one rule or default_target"
+                    )
+                }
+                dec.defaultTarget?.let { dt ->
+                    if (dt != WorkflowDefinition.COMPENSATE_TARGET && !definition.states.containsKey(dt)) {
+                        throw WorkflowValidationException(
+                            "Workflow '${definition.name}' decision state '$stateName' has unknown default_target '$dt'"
+                        )
+                    }
+                }
+                for (rule in dec.rules) {
+                    val target = rule.target ?: dec.defaultTarget
+                        ?: throw WorkflowValidationException(
+                            "Workflow '${definition.name}' decision state '$stateName' rule missing target and default_target"
+                        )
+                    if (target != WorkflowDefinition.COMPENSATE_TARGET && !definition.states.containsKey(target)) {
+                        throw WorkflowValidationException(
+                            "Workflow '${definition.name}' decision state '$stateName' rule has unknown target '$target'"
+                        )
+                    }
+                    rule.condition?.let { expr ->
+                        try {
+                            conditionEvaluator.validateSyntax(expr)
+                        } catch (e: Exception) {
+                            throw WorkflowValidationException(
+                                "Workflow '${definition.name}' decision state '$stateName' has invalid CEL rule '$expr': ${e.message}"
+                            )
+                        }
+                    }
+                }
+            }
+
             if ((node.type == StateType.END || node.type == StateType.CONTINUE_AS_NEW) &&
                 (node.transitions.isNotEmpty() || node.onTimeout != null || node.boundaryEvents.isNotEmpty())
             ) {
@@ -255,6 +293,19 @@ class GraphValidator(
                 } else {
                     reverseAdj.getOrPut(boundary.target) { mutableListOf() }.add(stateName)
                     if (visited.add(boundary.target)) queue.addLast(boundary.target)
+                }
+            }
+
+            val dec = node.decision
+            if (dec != null) {
+                val decTargets = (dec.rules.mapNotNull { it.target } + listOfNotNull(dec.defaultTarget)).distinct()
+                for (t in decTargets) {
+                    if (t == WorkflowDefinition.COMPENSATE_TARGET) {
+                        canTerminateDirectly = true
+                    } else {
+                        reverseAdj.getOrPut(t) { mutableListOf() }.add(stateName)
+                        if (visited.add(t)) queue.addLast(t)
+                    }
                 }
             }
 

@@ -1,5 +1,6 @@
 package com.sec.domain.engine
 
+import com.sec.domain.model.DecisionHitPolicy
 import com.sec.domain.model.EventType
 import com.sec.domain.model.Execution
 import com.sec.domain.model.ExecutionEvent
@@ -71,6 +72,42 @@ class SagaEngine(
                 )
 
             when (node.type) {
+                StateType.DECISION -> {
+                    val dec = node.decision
+                        ?: throw WorkflowValidationException("Decision state '${node.name}' missing decision block")
+                    val prepared = conditionEvaluator.preparePayload(current.contextData)
+                    val matchedRules = if (dec.hitPolicy == DecisionHitPolicy.FIRST) {
+                        val first = dec.rules.firstOrNull { rule ->
+                            rule.condition == null || conditionEvaluator.evaluatePrepared(rule.condition, prepared)
+                        }
+                        listOfNotNull(first)
+                    } else {
+                        dec.rules.filter { rule ->
+                            rule.condition == null || conditionEvaluator.evaluatePrepared(rule.condition, prepared)
+                        }
+                    }
+
+                    val overlay = if (dec.hitPolicy == DecisionHitPolicy.FIRST) {
+                        matchedRules.firstOrNull()?.output ?: JsonObject(emptyMap())
+                    } else {
+                        buildJsonObject {
+                            put("decision_results", JsonArray(matchedRules.map { it.output }))
+                        }
+                    }
+                    val merged = JsonMerge.merge(current.contextData, overlay)
+                    current = executionRepository.updateAndAppendEvent(
+                        execution = current.copy(contextData = merged, updatedAt = Instant.now()),
+                        stateName = node.name,
+                        eventType = EventType.STEP_OK,
+                        payload = overlay
+                    )
+                    val target = matchedRules.firstOrNull()?.target ?: dec.defaultTarget ?: resolveNextTarget(node, current.contextData)
+                    if (target == null || target == WorkflowDefinition.COMPENSATE_TARGET) {
+                        return compensationEngine.compensate(current, definition, "Decision state '${node.name}' routed to compensation")
+                    }
+                    current = current.copy(currentState = target, updatedAt = Instant.now())
+                }
+
                 StateType.CONTINUE_AS_NEW -> {
                     val carryOver = if (node.carryOverFields.isNotEmpty()) {
                         JsonObject(current.contextData.filterKeys { it in node.carryOverFields })

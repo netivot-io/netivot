@@ -18,6 +18,7 @@ object MermaidRenderer {
                 StateType.CHILD_WORKFLOW -> "$name[[\"$name (child_workflow)\"]]"
                 StateType.MAP -> "$name{{\"$name (map)\"}}"
                 StateType.HUMAN_TASK -> "$name[/\"$name (human_task)\"/]"
+                StateType.DECISION -> "$name{\"$name (decision)\"}"
                 StateType.CONTINUE_AS_NEW -> "$name(((\"$name (continue_as_new)\")))"
                 StateType.END -> "$name(((\"$name (end)\")))"
             }
@@ -33,6 +34,16 @@ object MermaidRenderer {
             for (boundary in node.boundaryEvents) {
                 val style = if (boundary.interrupting) "⚡ ${boundary.event}" else "↻ ${boundary.event}"
                 sb.appendLine("    $name -.->|\"$style\"| ${boundary.target}")
+            }
+            node.decision?.let { dec ->
+                dec.rules.forEachIndexed { idx, rule ->
+                    val tgt = rule.target ?: dec.defaultTarget ?: return@forEachIndexed
+                    val label = rule.condition?.let { "|\"${it.replace("\"", "'")}\"|" } ?: "|\"rule-$idx\"|"
+                    sb.appendLine("    $name -->$label $tgt")
+                }
+                dec.defaultTarget?.let { dt ->
+                    sb.appendLine("    $name -.->|\"default\"| $dt")
+                }
             }
             if (node.compensation != null) {
                 sb.appendLine("    $name -.->|\"compensate\"| ${name}_COMP[\"${node.compensation.method} ${node.compensation.url}\"]")

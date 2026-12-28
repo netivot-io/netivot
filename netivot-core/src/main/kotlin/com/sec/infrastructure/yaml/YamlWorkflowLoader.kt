@@ -4,6 +4,9 @@ import com.charleskorn.kaml.Yaml
 import com.sec.domain.engine.GraphValidator
 import com.sec.domain.model.ActionSpec
 import com.sec.domain.model.BoundaryEventSpec
+import com.sec.domain.model.DecisionHitPolicy
+import com.sec.domain.model.DecisionRule
+import com.sec.domain.model.DecisionSpec
 import com.sec.domain.model.ExecutionStatus
 import com.sec.domain.model.HumanTaskSpec
 import com.sec.domain.model.InputPropertySchema
@@ -16,6 +19,8 @@ import com.sec.domain.model.WorkflowDefinition
 import com.sec.domain.model.WorkflowValidationException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import java.io.File
 import java.net.JarURLConnection
 import java.security.MessageDigest
@@ -43,6 +48,24 @@ data class YamlBoundaryEventDto(
     val event: String,
     val target: String,
     val interrupting: Boolean = true
+)
+
+@Serializable
+data class YamlDecisionRuleDto(
+    @SerialName("when")
+    val condition: String? = null,
+    @SerialName("output_json")
+    val outputJson: String? = null,
+    val target: String? = null
+)
+
+@Serializable
+data class YamlDecisionDto(
+    @SerialName("hit_policy")
+    val hitPolicy: String = "FIRST",
+    val rules: List<YamlDecisionRuleDto> = emptyList(),
+    @SerialName("default_target")
+    val defaultTarget: String? = null
 )
 
 @Serializable
@@ -105,7 +128,8 @@ data class YamlStateDto(
     @SerialName("boundary_events")
     val boundaryEvents: List<YamlBoundaryEventDto> = emptyList(),
     @SerialName("carry_over_fields")
-    val carryOverFields: List<String> = emptyList()
+    val carryOverFields: List<String> = emptyList(),
+    val decision: YamlDecisionDto? = null
 )
 
 @Serializable
@@ -136,6 +160,8 @@ data class YamlWorkflowDto(
     val inputSchema: YamlInputSchemaDto? = null,
     @SerialName("boundary_events")
     val boundaryEvents: List<YamlBoundaryEventDto> = emptyList(),
+    @SerialName("search_attributes")
+    val searchAttributes: Map<String, String> = emptyMap(),
     val states: Map<String, YamlStateDto>
 )
 
@@ -211,6 +237,7 @@ class YamlWorkflowLoader(
                 "child_workflow" -> StateType.CHILD_WORKFLOW
                 "map" -> StateType.MAP
                 "human_task" -> StateType.HUMAN_TASK
+                "decision" -> StateType.DECISION
                 "continue_as_new" -> StateType.CONTINUE_AS_NEW
                 "end" -> StateType.END
                 else -> throw WorkflowValidationException(
@@ -256,7 +283,31 @@ class YamlWorkflowLoader(
                 boundaryEvents = stateDto.boundaryEvents.map {
                     BoundaryEventSpec(event = it.event, target = it.target, interrupting = it.interrupting)
                 },
-                carryOverFields = stateDto.carryOverFields
+                carryOverFields = stateDto.carryOverFields,
+                decision = stateDto.decision?.let { dec ->
+                    val policy = runCatching {
+                        DecisionHitPolicy.valueOf(dec.hitPolicy.uppercase())
+                    }.getOrElse {
+                        throw WorkflowValidationException(
+                            "Invalid hit_policy '${dec.hitPolicy}' in decision state '$stateName'"
+                        )
+                    }
+                    DecisionSpec(
+                        hitPolicy = policy,
+                        rules = dec.rules.map { rule ->
+                            val outObj = rule.outputJson?.let { raw ->
+                                runCatching { Json.decodeFromString(JsonObject.serializer(), raw) }
+                                    .getOrElse {
+                                        throw WorkflowValidationException(
+                                            "Invalid output_json in decision state '$stateName': ${it.message}"
+                                        )
+                                    }
+                            } ?: JsonObject(emptyMap())
+                            DecisionRule(condition = rule.condition, output = outObj, target = rule.target)
+                        },
+                        defaultTarget = dec.defaultTarget
+                    )
+                }
             )
         }
 
@@ -284,7 +335,8 @@ class YamlWorkflowLoader(
             },
             boundaryEvents = dto.boundaryEvents.map {
                 BoundaryEventSpec(event = it.event, target = it.target, interrupting = it.interrupting)
-            }
+            },
+            searchAttributes = dto.searchAttributes
         )
 
         graphValidator.validate(definition)

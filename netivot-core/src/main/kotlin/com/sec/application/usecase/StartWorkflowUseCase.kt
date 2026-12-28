@@ -1,5 +1,6 @@
 package com.sec.application.usecase
 
+import com.sec.domain.engine.ConditionEvaluator
 import com.sec.domain.engine.InputSchemaValidator
 import com.sec.domain.engine.SagaEngine
 import com.sec.domain.model.EventType
@@ -31,7 +32,8 @@ class StartWorkflowUseCase(
     private val executionSemaphore: Semaphore = Semaphore(64),
     private val metrics: SagaMetricsPort = NoOpSagaMetrics,
     private val tenantUseCase: TenantUseCase? = null,
-    private val featureFlagUseCase: FeatureFlagUseCase? = null
+    private val featureFlagUseCase: FeatureFlagUseCase? = null,
+    private val conditionEvaluator: ConditionEvaluator = ConditionEvaluator()
 ) {
     suspend fun execute(
         workflowName: String,
@@ -82,6 +84,16 @@ class StartWorkflowUseCase(
             sanitizedPayload
         }
 
+        val searchAttrs = if (definition.searchAttributes.isNotEmpty()) {
+            JsonObject(
+                definition.searchAttributes.mapNotNull { (key, expr) ->
+                    runCatching { key to conditionEvaluator.evaluateValue(expr, effectivePayload) }.getOrNull()
+                }.toMap()
+            )
+        } else {
+            JsonObject(emptyMap())
+        }
+
         val execution = Execution(
             id = executionId,
             workflowName = definition.name,
@@ -95,7 +107,10 @@ class StartWorkflowUseCase(
             traceId = traceId,
             tenantId = validatedTenant,
             createdAt = now,
-            updatedAt = now
+            updatedAt = now,
+            definitionChecksum = definition.checksumSha256,
+            versioningMode = "PINNED",
+            searchAttributes = searchAttrs
         )
 
         val initialEvent = ExecutionEvent(
