@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestClientStartResumeRetryAndTypedErrors(t *testing.T) {
@@ -83,5 +84,62 @@ func TestClientStartResumeRetryAndTypedErrors(t *testing.T) {
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) || apiErr.StatusCode != 403 || apiErr.Code != "TENANT_SUSPENDED" || apiErr.IsRetryable() {
 		t.Fatalf("expected non-retryable APIError 403 TENANT_SUSPENDED, got %v", err)
+	}
+}
+
+func TestUpdateQueryAndWorkerLifecycle(t *testing.T) {
+	var heartbeats int
+	var completed bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/workflows/pix-cashout/executions/exec-1/update":
+			_, _ = w.Write([]byte(`{"executionId":"exec-1","workflowName":"pix-cashout","workflowVersion":"1.0.0","idempotencyKey":"k1","correlationId":"c1","currentState":"SETTLE","status":"COMPLETED","contextData":{},"tenantId":"default","version":2,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}`))
+		case "/v1/workflows/pix-cashout/executions/exec-1/query":
+			_, _ = w.Write([]byte(`{"executionId":"exec-1","currentState":"SETTLE","status":"COMPLETED","result":500}`))
+		case "/v1/tasks/poll":
+			if !completed {
+				_, _ = w.Write([]byte(`{"found":true,"task_id":"t-1","task_token":"tok-1","execution_id":"exec-1","state_name":"STEP_1","payload":{"x":1}}`))
+			} else {
+				_, _ = w.Write([]byte(`{"found":false}`))
+			}
+		case "/v1/tasks/t-1/heartbeat":
+			heartbeats++
+			_, _ = w.Write([]byte(`{"renewed":true}`))
+		case "/v1/tasks/t-1/complete":
+			completed = true
+			_, _ = w.Write([]byte(`{"executionId":"exec-1","workflowName":"pix-cashout","workflowVersion":"1.0.0","idempotencyKey":"k1","correlationId":"c1","currentState":"DONE","status":"COMPLETED","contextData":{},"tenantId":"default","version":3,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	client := NewClient(srv.URL)
+	upd, err := client.UpdateWorkflow(context.Background(), "pix-cashout", "exec-1", "CONFIRM", map[string]any{"ok": true}, nil)
+	if err != nil || upd.Status != "COMPLETED" {
+		t.Fatalf("update failed: %v %+v", err, upd)
+	}
+
+	q, err := client.QueryWorkflow(context.Background(), "pix-cashout", "exec-1", "payload.amount", nil)
+	if err != nil || q["result"] != float64(500) {
+		t.Fatalf("query failed: %v %+v", err, q)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 220*time.Millisecond)
+	defer cancel()
+	_ = client.StartWorker(ctx, WorkerConfig{
+		QueueName:         "q1",
+		WorkerID:          "w1",
+		LeaseMs:           120,
+		HeartbeatInterval: 40 * time.Millisecond,
+		PollInterval:      30 * time.Millisecond,
+	}, func(ctx context.Context, task PolledTask) (map[string]any, error) {
+		time.Sleep(90 * time.Millisecond)
+		return map[string]any{"done": true}, nil
+	})
+
+	if !completed || heartbeats == 0 {
+		t.Fatalf("expected task completion and >=1 heartbeat, got completed=%v heartbeats=%d", completed, heartbeats)
 	}
 }

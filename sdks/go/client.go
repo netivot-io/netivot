@@ -344,6 +344,85 @@ func (c *Client) CompleteTask(ctx context.Context, taskID, taskToken string, res
 	return &out, nil
 }
 
+func (c *Client) HeartbeatTask(ctx context.Context, taskID, taskToken string, leaseMs int64, opts *RequestOptions) (bool, error) {
+	tenant := c.tenantID
+	if opts != nil && strings.TrimSpace(opts.TenantID) != "" {
+		tenant = opts.TenantID
+	}
+	var out struct {
+		Renewed bool `json:"renewed"`
+	}
+	path := "/v1/tasks/" + url.PathEscape(taskID) + "/heartbeat"
+	if err := c.doJSONWithRetry(ctx, http.MethodPost, path, map[string]any{
+		"task_token": taskToken,
+		"lease_ms":   leaseMs,
+	}, map[string]string{"X-Tenant-Id": tenant}, &out); err != nil {
+		return false, err
+	}
+	return out.Renewed, nil
+}
+
+func (c *Client) FailTask(ctx context.Context, taskID, taskToken, errorMessage string, opts *RequestOptions) (*ExecutionSnapshot, error) {
+	tenant := c.tenantID
+	if opts != nil && strings.TrimSpace(opts.TenantID) != "" {
+		tenant = opts.TenantID
+	}
+	var out ExecutionSnapshot
+	path := "/v1/tasks/" + url.PathEscape(taskID) + "/fail"
+	if err := c.doJSONWithRetry(ctx, http.MethodPost, path, map[string]any{
+		"task_token":    taskToken,
+		"error_message": errorMessage,
+	}, map[string]string{"X-Tenant-Id": tenant}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *Client) UpdateWorkflow(ctx context.Context, workflowName, executionID, event string, data map[string]any, opts *ResumeOptions) (*ExecutionSnapshot, error) {
+	tenant := c.tenantID
+	var idem string
+	if opts != nil {
+		if strings.TrimSpace(opts.TenantID) != "" {
+			tenant = opts.TenantID
+		}
+		idem = opts.IdempotencyKey
+	}
+	if strings.TrimSpace(idem) == "" {
+		var err error
+		idem, err = newUUID()
+		if err != nil {
+			return nil, err
+		}
+	}
+	if data == nil {
+		data = map[string]any{}
+	}
+	var out ExecutionSnapshot
+	path := "/v1/workflows/" + url.PathEscape(workflowName) + "/executions/" + url.PathEscape(executionID) + "/update"
+	if err := c.doJSONWithRetry(ctx, http.MethodPost, path, map[string]any{
+		"event": event,
+		"data":  data,
+	}, map[string]string{"X-Tenant-Id": tenant, "Idempotency-Key": idem}, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *Client) QueryWorkflow(ctx context.Context, workflowName, executionID, expression string, opts *RequestOptions) (map[string]any, error) {
+	tenant := c.tenantID
+	if opts != nil && strings.TrimSpace(opts.TenantID) != "" {
+		tenant = opts.TenantID
+	}
+	var out map[string]any
+	path := "/v1/workflows/" + url.PathEscape(workflowName) + "/executions/" + url.PathEscape(executionID) + "/query"
+	if err := c.doJSONWithRetry(ctx, http.MethodPost, path, map[string]any{
+		"expression": expression,
+	}, map[string]string{"X-Tenant-Id": tenant}, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *Client) SendSignal(ctx context.Context, correlationID, signalName string, payload map[string]any, opts *RequestOptions) (map[string]any, error) {
 	tenant := c.tenantID
 	if opts != nil && strings.TrimSpace(opts.TenantID) != "" {
