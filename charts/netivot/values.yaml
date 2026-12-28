@@ -1,7 +1,7 @@
 replicaCount: 2
 
 image:
-  repository: ghcr.io/ananiaslitz/netivot
+  repository: ghcr.io/netivot-io/netivot
   pullPolicy: IfNotPresent
   tag: "1.0.0"
 

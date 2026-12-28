@@ -5,9 +5,9 @@ import { themes as prismThemes } from 'prism-react-renderer';
 const config = {
   title: 'Netivot',
   tagline: 'PostgreSQL-Native Declarative Saga Execution Coordinator',
-  url: 'https://ananiaslitz.github.io',
+  url: 'https://netivot-io.github.io',
   baseUrl: process.env.DOCUSAURUS_BASE_URL || '/',
-  organizationName: 'Ananiaslitz',
+  organizationName: 'netivot-io',
   projectName: 'netivot',
   onBrokenLinks: 'throw',
 
@@ -32,7 +32,7 @@ const config = {
         docs: {
           routeBasePath: '/',
           sidebarPath: './sidebars.js',
-          editUrl: 'https://github.com/Ananiaslitz/netivot/tree/main/website/',
+          editUrl: 'https://github.com/netivot-io/netivot/tree/main/website/',
         },
         blog: false,
         theme: {
@@ -62,7 +62,7 @@ const config = {
             label: 'Documentation',
           },
           {
-            href: 'https://github.com/Ananiaslitz/netivot',
+            href: 'https://github.com/netivot-io/netivot',
             label: 'GitHub',
             position: 'right',
           },
@@ -90,7 +90,7 @@ const config = {
           {
             title: 'Project',
             items: [
-              { label: 'GitHub Repository', href: 'https://github.com/Ananiaslitz/netivot' },
+              { label: 'GitHub Repository', href: 'https://github.com/netivot-io/netivot' },
             ],
           },
         ],

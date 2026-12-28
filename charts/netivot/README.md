@@ -37,7 +37,7 @@ kubectl port-forward svc/netivot 8080:8080
 | Key | Default | Description |
 |---|---|---|
 | `replicaCount` | `2` | Initial pod count (ignored when `autoscaling.enabled=true`) |
-| `image.repository` | `ghcr.io/ananiaslitz/netivot` | Container image repository |
+| `image.repository` | `ghcr.io/netivot-io/netivot` | Container image repository |
 | `image.tag` | `"1.0.0"` | Container image tag |
 | `service.type` | `ClusterIP` | Kubernetes Service type |
 | `service.port` | `8080` | HTTP port (`/v1/*`, `/admin`, `/metrics`, `/health/*`) |
