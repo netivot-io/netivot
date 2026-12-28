@@ -119,11 +119,15 @@ export class TaskWorker {
 
   private async runSingleTask(task: PolledTask, leaseMs: number, heartbeatMs: number): Promise<void> {
     const taskController = new AbortController();
+    const hbController = new AbortController();
     this.activeTaskControllers.add(taskController);
 
     let hbStopped = false;
+    let leaseLost = false;
     let hbTimer: ReturnType<typeof setTimeout> | undefined;
     let consecutiveHbFailures = 0;
+    let lastRenewedAt = performance.now();
+    const leaseWindowMs = Math.max(heartbeatMs, leaseMs - heartbeatMs);
 
     const scheduleHeartbeat = () => {
       if (hbStopped || taskController.signal.aborted) return;
@@ -133,17 +137,21 @@ export class TaskWorker {
           const res = await this.client.heartbeatTask(task.taskId, task.taskToken, leaseMs, {
             tenantId: this.options.tenantId,
             traceparent: task.traceparent,
-            signal: taskController.signal,
+            signal: hbController.signal,
           });
           consecutiveHbFailures = 0;
           if (!res.renewed) {
+            leaseLost = true;
             taskController.abort(new Error("Task lease lost (renewed=false)"));
             return;
           }
+          lastRenewedAt = performance.now();
         } catch (err) {
-          if (taskController.signal.aborted) return;
+          if (hbStopped || taskController.signal.aborted) return;
+          this.options.onError?.(err);
           consecutiveHbFailures++;
-          if (consecutiveHbFailures >= 2) {
+          if (consecutiveHbFailures >= 2 || performance.now() - lastRenewedAt >= leaseWindowMs) {
+            leaseLost = true;
             taskController.abort(err);
             return;
           }
@@ -158,8 +166,10 @@ export class TaskWorker {
       handlerResult = await this.handler(task, taskController.signal);
     } catch (err) {
       hbStopped = true;
+      hbController.abort();
       if (hbTimer) clearTimeout(hbTimer);
       this.activeTaskControllers.delete(taskController);
+      if (leaseLost) return;
       const msg = err instanceof Error ? err.message : String(err);
       try {
         await this.client.failTask(task.taskId, task.taskToken, msg, {
@@ -173,6 +183,7 @@ export class TaskWorker {
     }
 
     hbStopped = true;
+    hbController.abort();
     if (hbTimer) clearTimeout(hbTimer);
     this.activeTaskControllers.delete(taskController);
 

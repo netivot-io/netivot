@@ -226,11 +226,12 @@ export class NetivotClient {
   ): Promise<PollTaskResponse> {
     const safeQueue = requireNonBlank(queueName, "queueName");
     const safeWorker = requireNonBlank(workerId, "workerId");
+    const effectiveLease = leaseMs > 0 ? leaseMs : 30000;
     // PollTask claims a lease; never auto-retry on lost response to avoid double-claiming.
     return this.requestJson<PollTaskResponse>(
       "POST",
       "/v1/tasks/poll",
-      { queue_name: safeQueue, worker_id: safeWorker, lease_ms: leaseMs },
+      { queue_name: safeQueue, worker_id: safeWorker, lease_ms: effectiveLease },
       this.buildHeaders(options),
       options.signal,
       true
@@ -260,23 +261,23 @@ export class NetivotClient {
     payload: Record<string, unknown> = {},
     options: RequestOptions = {}
   ): Promise<Record<string, unknown>> {
-    const tenant = options.tenantId?.trim() || this.tenantId;
+    const safeCorr = encodeURIComponent(requireNonBlank(correlationId, "correlationId"));
+    const safeSig = encodeURIComponent(requireNonBlank(signalName, "signalName"));
     return this.requestJson<Record<string, unknown>>(
       "POST",
-      `/v1/workflows/signals/${encodeURIComponent(correlationId)}/${encodeURIComponent(signalName)}`,
+      `/v1/workflows/signals/${safeCorr}/${safeSig}`,
       payload,
-      { "X-Tenant-Id": tenant },
+      this.buildHeaders(options),
       options.signal
     );
   }
 
   async listHumanTasks(options: RequestOptions = {}): Promise<Record<string, unknown>[]> {
-    const tenant = options.tenantId?.trim() || this.tenantId;
     return this.requestJson<Record<string, unknown>[]>(
       "GET",
       "/v1/human-tasks",
       undefined,
-      { "X-Tenant-Id": tenant },
+      this.buildHeaders(options),
       options.signal
     );
   }
@@ -287,12 +288,12 @@ export class NetivotClient {
     formData: Record<string, unknown> = {},
     options: RequestOptions = {}
   ): Promise<ExecutionSnapshot> {
-    const tenant = options.tenantId?.trim() || this.tenantId;
+    const safeId = encodeURIComponent(requireNonBlank(taskId, "taskId"));
     return this.requestJson<ExecutionSnapshot>(
       "POST",
-      `/v1/human-tasks/${encodeURIComponent(taskId)}/complete`,
+      `/v1/human-tasks/${safeId}/complete`,
       { approved, form_data: formData },
-      { "X-Tenant-Id": tenant },
+      this.buildHeaders(options),
       options.signal
     );
   }
@@ -305,12 +306,14 @@ export class NetivotClient {
   ): Promise<{ renewed: boolean }> {
     const safeId = requireNonBlank(taskId, "taskId");
     const safeToken = requireNonBlank(taskToken, "taskToken");
+    const effectiveLease = leaseMs > 0 ? leaseMs : 30_000;
     return this.requestJson<{ renewed: boolean }>(
       "POST",
       `/v1/tasks/${encodeURIComponent(safeId)}/heartbeat`,
-      { task_token: safeToken, lease_ms: leaseMs },
+      { task_token: safeToken, lease_ms: effectiveLease },
       this.buildHeaders(options),
-      options.signal
+      options.signal,
+      true
     );
   }
 
@@ -415,13 +418,11 @@ export class NetivotClient {
 
         const contentLength = Number(resp.headers.get("content-length") ?? "0");
         if (contentLength > this.maxResponseBytes) {
+          void resp.body?.cancel();
           throw new NetivotApiError(resp.status, "RESPONSE_TOO_LARGE", `Response exceeds ${this.maxResponseBytes} bytes`);
         }
 
-        const text = await resp.text();
-        if (text.length > this.maxResponseBytes) {
-          throw new NetivotApiError(resp.status, "RESPONSE_TOO_LARGE", `Response exceeds ${this.maxResponseBytes} bytes`);
-        }
+        const text = await readBodyBounded(resp, this.maxResponseBytes);
 
         if (!resp.ok) {
           let code = `HTTP_${resp.status}`;
@@ -444,6 +445,9 @@ export class NetivotClient {
           return JSON.parse(text) as T;
         }
       } catch (err) {
+        if (err instanceof SyntaxError) {
+          throw err;
+        }
         if (err instanceof NetivotApiError) {
           if (attempt >= maxAttempts || !err.isRetryable()) throw err;
         } else if (callerSignal?.aborted || attempt >= maxAttempts) {
@@ -491,4 +495,40 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
     };
     signal?.addEventListener("abort", onAbort, { once: true });
   });
+}
+
+async function readBodyBounded(resp: Response, maxBytes: number): Promise<string> {
+  if (!resp.body) {
+    const text = await resp.text();
+    if (Buffer.byteLength(text, "utf8") > maxBytes) {
+      throw new NetivotApiError(resp.status, "RESPONSE_TOO_LARGE", `Response exceeds ${maxBytes} bytes`);
+    }
+    return text;
+  }
+  const reader = resp.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          void reader.cancel();
+          throw new NetivotApiError(resp.status, "RESPONSE_TOO_LARGE", `Response exceeds ${maxBytes} bytes`);
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder("utf-8").decode(merged);
 }
