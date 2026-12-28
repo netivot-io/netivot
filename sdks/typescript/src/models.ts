@@ -70,11 +70,29 @@ export interface Tenant {
   updated_at: string;
 }
 
+export interface PollTaskResponse {
+  found: boolean;
+  task_id?: string;
+  task_token?: string;
+  execution_id?: string;
+  state_name?: string;
+  payload?: Record<string, unknown>;
+  traceparent?: string;
+}
+
+export interface QueryWorkflowResponse {
+  executionId: string;
+  currentState: string;
+  status: string;
+  result: unknown;
+}
+
 export interface NetivotClientOptions {
   baseUrl: string;
   tenantId?: string;
   bearerToken?: string;
   timeoutMs?: number;
+  maxResponseBytes?: number;
   retryPolicy?: RetryPolicy;
   fetchFn?: typeof fetch;
 }

@@ -96,7 +96,7 @@ describe("NetivotClient (TypeScript SDK)", () => {
     const mockFetch: typeof fetch = async (input) => {
       const url = String(input);
       if (url.endsWith("/update")) {
-        return new Response(JSON.stringify({ executionId: "e1", workflowName: "w", workflowVersion: "1.0.0", idempotencyKey: "k", correlationId: "c", currentState: "DONE", status: "COMPLETED", contextData: {}, tenantId: "default", version: 2, createdAt: "", updatedAt: "" }), { status: 200 });
+        return new Response(JSON.stringify({ execution_id: "e1", workflow_name: "w", workflow_version: "1.0.0", idempotency_key: "k", correlation_id: "c", current_state: "DONE", status: "COMPLETED", context_data: {}, tenant_id: "default", version: 2, created_at: "", updated_at: "" }), { status: 200 });
       }
       if (url.endsWith("/query")) {
         return new Response(JSON.stringify({ executionId: "e1", currentState: "DONE", status: "COMPLETED", result: 42 }), { status: 200 });
@@ -110,7 +110,7 @@ describe("NetivotClient (TypeScript SDK)", () => {
       }
       if (url.endsWith("/complete")) {
         completed = true;
-        return new Response(JSON.stringify({ executionId: "e1", workflowName: "w", workflowVersion: "1.0.0", idempotencyKey: "k", correlationId: "c", currentState: "DONE", status: "COMPLETED", contextData: {}, tenantId: "default", version: 3, createdAt: "", updatedAt: "" }), { status: 200 });
+        return new Response(JSON.stringify({ execution_id: "e1", workflow_name: "w", workflow_version: "1.0.0", idempotency_key: "k", correlation_id: "c", current_state: "DONE", status: "COMPLETED", context_data: {}, tenant_id: "default", version: 3, created_at: "", updated_at: "" }), { status: 200 });
       }
       return new Response("{}", { status: 404 });
     };
@@ -118,6 +118,7 @@ describe("NetivotClient (TypeScript SDK)", () => {
     const client = new NetivotClient({ baseUrl: "http://localhost:8080", fetchFn: mockFetch });
     const upd = await client.updateWorkflow("w", "e1", "CONFIRM", { ok: true });
     assert.equal(upd.status, "COMPLETED");
+    assert.equal(upd.execution_id, "e1");
 
     const q = await client.queryWorkflow("w", "e1", "payload.answer");
     assert.equal(q.result, 42);
@@ -131,5 +132,58 @@ describe("NetivotClient (TypeScript SDK)", () => {
     await worker.stop();
     assert.equal(completed, true);
     assert.ok(heartbeats >= 1);
+  });
+
+  it("isolates completeTask errors from failTask and aborts handler on lease loss", async () => {
+    let failCalled = false;
+    let fencedAborted = false;
+    let pollCount = 0;
+
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith("/v1/tasks/poll")) {
+        pollCount++;
+        if (pollCount === 1) {
+          return new Response(JSON.stringify({ found: true, task_id: "t-ok", task_token: "tok1", execution_id: "e1", state_name: "S1", payload: {} }), { status: 200 });
+        }
+        if (pollCount === 2) {
+          return new Response(JSON.stringify({ found: true, task_id: "t-fence", task_token: "tok2", execution_id: "e2", state_name: "S2", payload: {} }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ found: false }), { status: 200 });
+      }
+      if (url.includes("/t-ok/complete")) {
+        return new Response(JSON.stringify({ error: "DOWN", message: "503" }), { status: 503 });
+      }
+      if (url.includes("/t-fence/heartbeat")) {
+        return new Response(JSON.stringify({ renewed: false }), { status: 200 });
+      }
+      if (url.includes("/t-ok/fail")) {
+        failCalled = true;
+        return new Response("{}", { status: 200 });
+      }
+      if (url.includes("/t-fence/fail")) {
+        return new Response(JSON.stringify({ execution_id: "e2", workflow_name: "w", workflow_version: "1.0.0", idempotency_key: "k", correlation_id: "c", current_state: "S2", status: "FAILED", context_data: {}, tenant_id: "default", version: 2, created_at: "", updated_at: "" }), { status: 200 });
+      }
+      return new Response("{}", { status: 200 });
+    };
+
+    const client = new NetivotClient({ baseUrl: "http://localhost:8080", retryPolicy: { maxAttempts: 1 }, fetchFn: mockFetch });
+    const worker = new TaskWorker(
+      client,
+      { queueName: "q", workerId: "w1", concurrency: 2, leaseMs: 100, heartbeatIntervalMs: 25, pollIntervalMs: 20 },
+      async (task, signal) => {
+        if (task.taskId === "t-ok") return { done: true };
+        await new Promise<void>((resolve) => {
+          signal.addEventListener("abort", () => { fencedAborted = true; resolve(); }, { once: true });
+        });
+        throw new Error("aborted");
+      }
+    );
+    worker.start();
+    await new Promise((r) => setTimeout(r, 200));
+    await worker.stop();
+
+    assert.equal(failCalled, false);
+    assert.equal(fencedAborted, true);
   });
 });

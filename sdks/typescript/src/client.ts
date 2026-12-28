@@ -2,6 +2,8 @@ import {
   ExecutionDetails,
   ExecutionSnapshot,
   NetivotClientOptions,
+  PollTaskResponse,
+  QueryWorkflowResponse,
   RequestOptions,
   ResumeExecutionOptions,
   RetryPolicy,
@@ -42,6 +44,7 @@ export class NetivotClient {
   private readonly tenantId: string;
   private readonly bearerToken?: string;
   private readonly timeoutMs: number;
+  private readonly maxResponseBytes: number;
   private readonly retryPolicy: Required<RetryPolicy>;
   private readonly fetchFn: typeof fetch;
 
@@ -50,8 +53,9 @@ export class NetivotClient {
     this.tenantId = nonBlankOrDefault(options.tenantId, "default");
     this.bearerToken = options.bearerToken;
     this.timeoutMs = options.timeoutMs ?? 15_000;
+    this.maxResponseBytes = options.maxResponseBytes ?? 10 * 1024 * 1024;
     this.retryPolicy = {
-      maxAttempts: Math.max(1, options.retryPolicy?.maxAttempts ?? 1),
+      maxAttempts: Math.max(1, options.retryPolicy?.maxAttempts ?? 3),
       baseDelayMs: options.retryPolicy?.baseDelayMs ?? 100,
       maxDelayMs: options.retryPolicy?.maxDelayMs ?? 2_000,
     };
@@ -219,14 +223,17 @@ export class NetivotClient {
     workerId: string,
     leaseMs = 30000,
     options: RequestOptions = {}
-  ): Promise<Record<string, unknown>> {
-    const tenant = options.tenantId?.trim() || this.tenantId;
-    return this.requestJson<Record<string, unknown>>(
+  ): Promise<PollTaskResponse> {
+    const safeQueue = requireNonBlank(queueName, "queueName");
+    const safeWorker = requireNonBlank(workerId, "workerId");
+    // PollTask claims a lease; never auto-retry on lost response to avoid double-claiming.
+    return this.requestJson<PollTaskResponse>(
       "POST",
       "/v1/tasks/poll",
-      { queue_name: queueName, worker_id: workerId, lease_ms: leaseMs },
-      { "X-Tenant-Id": tenant },
-      options.signal
+      { queue_name: safeQueue, worker_id: safeWorker, lease_ms: leaseMs },
+      this.buildHeaders(options),
+      options.signal,
+      true
     );
   }
 
@@ -236,12 +243,13 @@ export class NetivotClient {
     result: Record<string, unknown> = {},
     options: RequestOptions = {}
   ): Promise<ExecutionSnapshot> {
-    const tenant = options.tenantId?.trim() || this.tenantId;
+    const safeId = requireNonBlank(taskId, "taskId");
+    const safeToken = requireNonBlank(taskToken, "taskToken");
     return this.requestJson<ExecutionSnapshot>(
       "POST",
-      `/v1/tasks/${encodeURIComponent(taskId)}/complete`,
-      { task_token: taskToken, result },
-      { "X-Tenant-Id": tenant },
+      `/v1/tasks/${encodeURIComponent(safeId)}/complete`,
+      { task_token: safeToken, result },
+      this.buildHeaders(options, `task-complete:${safeId}:${safeToken}`),
       options.signal
     );
   }
@@ -295,12 +303,13 @@ export class NetivotClient {
     leaseMs = 30_000,
     options: RequestOptions = {}
   ): Promise<{ renewed: boolean }> {
-    const tenant = options.tenantId?.trim() || this.tenantId;
+    const safeId = requireNonBlank(taskId, "taskId");
+    const safeToken = requireNonBlank(taskToken, "taskToken");
     return this.requestJson<{ renewed: boolean }>(
       "POST",
-      `/v1/tasks/${encodeURIComponent(taskId)}/heartbeat`,
-      { task_token: taskToken, lease_ms: leaseMs },
-      { "X-Tenant-Id": tenant },
+      `/v1/tasks/${encodeURIComponent(safeId)}/heartbeat`,
+      { task_token: safeToken, lease_ms: leaseMs },
+      this.buildHeaders(options),
       options.signal
     );
   }
@@ -311,12 +320,13 @@ export class NetivotClient {
     errorMessage: string,
     options: RequestOptions = {}
   ): Promise<ExecutionSnapshot> {
-    const tenant = options.tenantId?.trim() || this.tenantId;
+    const safeId = requireNonBlank(taskId, "taskId");
+    const safeToken = requireNonBlank(taskToken, "taskToken");
     return this.requestJson<ExecutionSnapshot>(
       "POST",
-      `/v1/tasks/${encodeURIComponent(taskId)}/fail`,
-      { task_token: taskToken, error_message: errorMessage },
-      { "X-Tenant-Id": tenant },
+      `/v1/tasks/${encodeURIComponent(safeId)}/fail`,
+      { task_token: safeToken, error_message: errorMessage },
+      this.buildHeaders(options, `task-fail:${safeId}:${safeToken}`),
       options.signal
     );
   }
@@ -328,13 +338,15 @@ export class NetivotClient {
     data: Record<string, unknown> = {},
     options: ResumeExecutionOptions = {}
   ): Promise<ExecutionSnapshot> {
-    const tenant = nonBlankOrDefault(options.tenantId, this.tenantId);
+    const safeWf = encodeURIComponent(requireNonBlank(workflowName, "workflowName"));
+    const safeExec = encodeURIComponent(requireNonBlank(executionId, "executionId"));
+    const safeEvent = requireNonBlank(event, "event");
     const idem = nonBlankOrDefault(options.idempotencyKey, crypto.randomUUID());
     return this.requestJson<ExecutionSnapshot>(
       "POST",
-      `/v1/workflows/${encodeURIComponent(workflowName)}/executions/${encodeURIComponent(executionId)}/update`,
-      { event, data },
-      { "X-Tenant-Id": tenant, "Idempotency-Key": idem },
+      `/v1/workflows/${safeWf}/executions/${safeExec}/update`,
+      { event: safeEvent, data },
+      this.buildHeaders(options, idem),
       options.signal
     );
   }
@@ -344,15 +356,27 @@ export class NetivotClient {
     executionId: string,
     expression: string,
     options: RequestOptions = {}
-  ): Promise<Record<string, unknown>> {
-    const tenant = options.tenantId?.trim() || this.tenantId;
-    return this.requestJson<Record<string, unknown>>(
+  ): Promise<QueryWorkflowResponse> {
+    const safeWf = encodeURIComponent(requireNonBlank(workflowName, "workflowName"));
+    const safeExec = encodeURIComponent(requireNonBlank(executionId, "executionId"));
+    const safeExpr = requireNonBlank(expression, "expression");
+    return this.requestJson<QueryWorkflowResponse>(
       "POST",
-      `/v1/workflows/${encodeURIComponent(workflowName)}/executions/${encodeURIComponent(executionId)}/query`,
-      { expression },
-      { "X-Tenant-Id": tenant },
+      `/v1/workflows/${safeWf}/executions/${safeExec}/query`,
+      { expression: safeExpr },
+      this.buildHeaders(options),
       options.signal
     );
+  }
+
+  private buildHeaders(options: RequestOptions = {}, idempotencyKey?: string): Record<string, string> {
+    const headers: Record<string, string> = {
+      "X-Tenant-Id": nonBlankOrDefault(options.tenantId, this.tenantId),
+    };
+    if (idempotencyKey?.trim()) headers["Idempotency-Key"] = idempotencyKey;
+    if (options.traceId?.trim()) headers["X-Trace-Id"] = options.traceId;
+    if (options.traceparent?.trim()) headers["traceparent"] = options.traceparent;
+    return headers;
   }
 
   private async requestJson<T>(
@@ -360,26 +384,45 @@ export class NetivotClient {
     path: string,
     body?: unknown,
     extraHeaders: Record<string, string> = {},
-    callerSignal?: AbortSignal
+    callerSignal?: AbortSignal,
+    noRetry = false
   ): Promise<T> {
     const headers: Record<string, string> = { ...extraHeaders };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (this.bearerToken) headers["Authorization"] = `Bearer ${this.bearerToken}`;
     const serializedBody = body !== undefined ? JSON.stringify(body) : undefined;
+    const maxAttempts = noRetry ? 1 : this.retryPolicy.maxAttempts;
 
     for (let attempt = 1; ; attempt++) {
-      const timeoutSignal = AbortSignal.timeout(this.timeoutMs);
-      const signal = callerSignal ? AbortSignal.any([callerSignal, timeoutSignal]) : timeoutSignal;
+      const attemptController = new AbortController();
+      const timeoutHandle = setTimeout(() => attemptController.abort(new Error("Request timeout")), this.timeoutMs);
+      const onCallerAbort = () => attemptController.abort(callerSignal?.reason);
+      if (callerSignal) {
+        if (callerSignal.aborted) {
+          clearTimeout(timeoutHandle);
+          throw callerSignal.reason ?? new Error("Aborted");
+        }
+        callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+      }
 
       try {
         const resp = await this.fetchFn(`${this.baseUrl}${path}`, {
           method,
           headers,
           body: serializedBody,
-          signal,
+          signal: attemptController.signal,
         });
 
+        const contentLength = Number(resp.headers.get("content-length") ?? "0");
+        if (contentLength > this.maxResponseBytes) {
+          throw new NetivotApiError(resp.status, "RESPONSE_TOO_LARGE", `Response exceeds ${this.maxResponseBytes} bytes`);
+        }
+
         const text = await resp.text();
+        if (text.length > this.maxResponseBytes) {
+          throw new NetivotApiError(resp.status, "RESPONSE_TOO_LARGE", `Response exceeds ${this.maxResponseBytes} bytes`);
+        }
+
         if (!resp.ok) {
           let code = `HTTP_${resp.status}`;
           let msg = text || resp.statusText;
@@ -391,21 +434,24 @@ export class NetivotClient {
             // non-JSON error body
           }
           const err = new NetivotApiError(resp.status, code, msg);
-          if (attempt >= this.retryPolicy.maxAttempts || !err.isRetryable()) {
+          if (attempt >= maxAttempts || !err.isRetryable()) {
             throw err;
           }
         } else {
           if (!text) {
-            throw new NetivotApiError(resp.status, "EMPTY_RESPONSE", "Expected JSON response body");
+            return undefined as T;
           }
           return JSON.parse(text) as T;
         }
       } catch (err) {
         if (err instanceof NetivotApiError) {
-          if (attempt >= this.retryPolicy.maxAttempts || !err.isRetryable()) throw err;
-        } else if (callerSignal?.aborted || attempt >= this.retryPolicy.maxAttempts) {
+          if (attempt >= maxAttempts || !err.isRetryable()) throw err;
+        } else if (callerSignal?.aborted || attempt >= maxAttempts) {
           throw err;
         }
+      } finally {
+        clearTimeout(timeoutHandle);
+        callerSignal?.removeEventListener("abort", onCallerAbort);
       }
 
       const exp = Math.min(
