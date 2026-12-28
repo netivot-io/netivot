@@ -34,8 +34,8 @@ class PostgresExecutionRepository(
                     INSERT INTO workflow_executions (
                         id, workflow_name, workflow_version, idempotency_key, correlation_id,
                         current_state, status, context_data, timeout_at, trace_id, tenant_id,
-                        version, created_at, updated_at, parent_execution_id, parent_state_name
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        version, created_at, updated_at, parent_execution_id, parent_state_name, continued_from_execution_id
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT (tenant_id, idempotency_key) DO NOTHING
                     """.trimIndent()
                 ).use { ps ->
@@ -55,6 +55,7 @@ class PostgresExecutionRepository(
                     ps.setTimestamp(14, Timestamp.from(execution.updatedAt))
                     ps.setObject(15, execution.parentExecutionId)
                     ps.setString(16, execution.parentStateName)
+                    ps.setObject(17, execution.continuedFromExecutionId)
                     ps.executeUpdate()
                 }
 
@@ -250,6 +251,7 @@ class PostgresExecutionRepository(
                     status = ?,
                     context_data = ?,
                     timeout_at = ?,
+                    continued_to_execution_id = COALESCE(?, continued_to_execution_id),
                     version = version + 1,
                     updated_at = ?
                 WHERE id = ? AND version = ?
@@ -275,16 +277,17 @@ class PostgresExecutionRepository(
             ps.setString(2, execution.status.name)
             ps.setObject(3, toEncryptedJsonb(execution.contextData))
             ps.setTimestamp(4, execution.timeoutAt?.let { Timestamp.from(it) })
-            ps.setTimestamp(5, Timestamp.from(now))
-            ps.setObject(6, execution.id)
-            ps.setLong(7, execution.version)
-            ps.setObject(8, UuidV7.generate())
-            ps.setString(9, stateName)
-            ps.setString(10, eventType.name)
-            ps.setObject(11, auditPayload)
-            ps.setTimestamp(12, Timestamp.from(now))
-            ps.setObject(13, UuidV7.generate())
-            ps.setObject(14, outboxPayload)
+            ps.setObject(5, execution.continuedToExecutionId)
+            ps.setTimestamp(6, Timestamp.from(now))
+            ps.setObject(7, execution.id)
+            ps.setLong(8, execution.version)
+            ps.setObject(9, UuidV7.generate())
+            ps.setString(10, stateName)
+            ps.setString(11, eventType.name)
+            ps.setObject(12, auditPayload)
+            ps.setTimestamp(13, Timestamp.from(now))
+            ps.setObject(14, UuidV7.generate())
+            ps.setObject(15, outboxPayload)
             ps.executeUpdate()
         }
 
@@ -679,7 +682,9 @@ class PostgresExecutionRepository(
             createdAt = getTimestamp("created_at").toInstant(),
             updatedAt = getTimestamp("updated_at").toInstant(),
             parentExecutionId = getObject("parent_execution_id", UUID::class.java),
-            parentStateName = getString("parent_state_name")
+            parentStateName = getString("parent_state_name"),
+            continuedFromExecutionId = runCatching { getObject("continued_from_execution_id", UUID::class.java) }.getOrNull(),
+            continuedToExecutionId = runCatching { getObject("continued_to_execution_id", UUID::class.java) }.getOrNull()
         )
     }
 
