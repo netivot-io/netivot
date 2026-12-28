@@ -2,18 +2,24 @@ package netivot
 
 import (
 	"context"
+	"fmt"
+	"math/rand"
+	"strings"
 	"sync"
 	"time"
 )
 
 type WorkerConfig struct {
-	QueueName         string
-	WorkerID          string
-	TenantID          string
-	LeaseMs           int64
-	HeartbeatInterval time.Duration
-	PollInterval      time.Duration
-	Concurrency       int
+	QueueName           string
+	WorkerID            string
+	TenantID            string
+	LeaseMs             int64
+	HeartbeatInterval   time.Duration
+	PollInterval        time.Duration
+	MaxPollInterval     time.Duration
+	Concurrency         int
+	ShutdownGracePeriod time.Duration
+	OnError             func(error)
 }
 
 type PolledTask struct {
@@ -22,12 +28,23 @@ type PolledTask struct {
 	ExecutionID string
 	StateName   string
 	Payload     map[string]any
+	Traceparent string
 }
 
 type TaskHandler func(ctx context.Context, task PolledTask) (map[string]any, error)
 
-// StartWorker runs a pull-based worker loop with automatic lease heartbeats and graceful shutdown on ctx.Done().
+// StartWorker runs a pull-based worker loop with slot-before-poll backpressure,
+// active lease fencing, panic recovery, full-jitter backoff, and graceful drain.
 func (c *Client) StartWorker(ctx context.Context, cfg WorkerConfig, handler TaskHandler) error {
+	if strings.TrimSpace(cfg.QueueName) == "" {
+		return fmt.Errorf("netivot: WorkerConfig.QueueName must not be blank")
+	}
+	if strings.TrimSpace(cfg.WorkerID) == "" {
+		return fmt.Errorf("netivot: WorkerConfig.WorkerID must not be blank")
+	}
+	if handler == nil {
+		return fmt.Errorf("netivot: TaskHandler must not be nil")
+	}
 	if cfg.LeaseMs <= 0 {
 		cfg.LeaseMs = 30_000
 	}
@@ -40,93 +57,195 @@ func (c *Client) StartWorker(ctx context.Context, cfg WorkerConfig, handler Task
 	if cfg.PollInterval <= 0 {
 		cfg.PollInterval = 250 * time.Millisecond
 	}
+	if cfg.MaxPollInterval < cfg.PollInterval {
+		cfg.MaxPollInterval = maxDuration(cfg.PollInterval*8, 2*time.Second)
+	}
 	if cfg.Concurrency <= 0 {
 		cfg.Concurrency = 1
+	}
+	if cfg.ShutdownGracePeriod <= 0 {
+		cfg.ShutdownGracePeriod = 10 * time.Second
 	}
 
 	reqOpts := &RequestOptions{TenantID: cfg.TenantID}
 	sem := make(chan struct{}, cfg.Concurrency)
 	var wg sync.WaitGroup
+	var activeMu sync.Mutex
+	activeCancels := map[string]context.CancelFunc{}
 
+	drain := func() error {
+		done := make(chan struct{})
+		go func() {
+			wg.Wait()
+			close(done)
+		}()
+		timer := time.NewTimer(cfg.ShutdownGracePeriod)
+		defer timer.Stop()
+		select {
+		case <-done:
+			return ctx.Err()
+		case <-timer.C:
+			activeMu.Lock()
+			for _, cancelFn := range activeCancels {
+				cancelFn()
+			}
+			activeMu.Unlock()
+			<-done
+			return ctx.Err()
+		}
+	}
+
+	currentBackoff := cfg.PollInterval
 	for {
+		// 1. Acquire concurrency slot BEFORE polling to prevent orphaned leased tasks.
 		select {
 		case <-ctx.Done():
-			wg.Wait()
-			return ctx.Err()
-		default:
+			return drain()
+		case sem <- struct{}{}:
 		}
 
 		res, err := c.PollTask(ctx, cfg.QueueName, cfg.WorkerID, cfg.LeaseMs, reqOpts)
 		if err != nil {
+			<-sem
 			if ctx.Err() != nil {
-				wg.Wait()
-				return ctx.Err()
+				return drain()
 			}
-			select {
-			case <-ctx.Done():
-				wg.Wait()
-				return ctx.Err()
-			case <-time.After(cfg.PollInterval):
+			if cfg.OnError != nil {
+				cfg.OnError(err)
 			}
+			if !sleepWithJitter(ctx, currentBackoff) {
+				return drain()
+			}
+			currentBackoff = minDuration(cfg.MaxPollInterval, currentBackoff*2)
 			continue
 		}
 
-		found, _ := res["found"].(bool)
-		if !found {
-			select {
-			case <-ctx.Done():
-				wg.Wait()
-				return ctx.Err()
-			case <-time.After(cfg.PollInterval):
+		if !res.Found {
+			<-sem
+			if !sleepWithJitter(ctx, currentBackoff) {
+				return drain()
 			}
+			currentBackoff = minDuration(cfg.MaxPollInterval, currentBackoff*2)
 			continue
 		}
 
+		currentBackoff = cfg.PollInterval
+		payload := res.Payload
+		if payload == nil {
+			payload = map[string]any{}
+		}
 		task := PolledTask{
-			TaskID:      strVal(res["task_id"]),
-			TaskToken:   strVal(res["task_token"]),
-			ExecutionID: strVal(res["execution_id"]),
-			StateName:   strVal(res["state_name"]),
-		}
-		if p, ok := res["payload"].(map[string]any); ok {
-			task.Payload = p
-		} else {
-			task.Payload = map[string]any{}
+			TaskID:      res.TaskID,
+			TaskToken:   res.TaskToken,
+			ExecutionID: res.ExecutionID,
+			StateName:   res.StateName,
+			Payload:     payload,
+			Traceparent: res.Traceparent,
 		}
 
-		sem <- struct{}{}
+		taskCtx, cancelTask := context.WithCancel(context.Background())
+		activeMu.Lock()
+		activeCancels[task.TaskID] = cancelTask
+		activeMu.Unlock()
+
 		wg.Add(1)
-		go func(t PolledTask) {
+		go func(t PolledTask, tCtx context.Context, tCancel context.CancelFunc) {
 			defer wg.Done()
-			defer func() { <-sem }()
+			defer func() {
+				activeMu.Lock()
+				delete(activeCancels, t.TaskID)
+				activeMu.Unlock()
+				tCancel()
+				<-sem
+			}()
 
-			hbCtx, cancelHb := context.WithCancel(ctx)
+			hbCtx, cancelHb := context.WithCancel(tCtx)
 			defer cancelHb()
 			go func() {
 				ticker := time.NewTicker(cfg.HeartbeatInterval)
 				defer ticker.Stop()
+				consecutiveFailures := 0
 				for {
 					select {
 					case <-hbCtx.Done():
 						return
 					case <-ticker.C:
-						_, _ = c.HeartbeatTask(hbCtx, t.TaskID, t.TaskToken, cfg.LeaseMs, reqOpts)
+						renewed, hbErr := c.HeartbeatTask(hbCtx, t.TaskID, t.TaskToken, cfg.LeaseMs, &RequestOptions{
+							TenantID:    cfg.TenantID,
+							Traceparent: t.Traceparent,
+						})
+						if hbErr != nil {
+							consecutiveFailures++
+							if consecutiveFailures >= 2 {
+								tCancel()
+								return
+							}
+							continue
+						}
+						consecutiveFailures = 0
+						if !renewed {
+							// Lease lost on coordinator -> fence off local handler immediately.
+							tCancel()
+							return
+						}
 					}
 				}
 			}()
 
-			out, hErr := handler(ctx, t)
+			var out map[string]any
+			var hErr error
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						hErr = fmt.Errorf("panic in task handler: %v", r)
+					}
+				}()
+				out, hErr = handler(tCtx, t)
+			}()
 			cancelHb()
+
+			reportCtx, cancelReport := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancelReport()
+			reportOpts := &RequestOptions{TenantID: cfg.TenantID, Traceparent: t.Traceparent}
+
 			if hErr != nil {
-				_, _ = c.FailTask(context.Background(), t.TaskID, t.TaskToken, hErr.Error(), reqOpts)
+				if _, fErr := c.FailTask(reportCtx, t.TaskID, t.TaskToken, hErr.Error(), reportOpts); fErr != nil && cfg.OnError != nil {
+					cfg.OnError(fErr)
+				}
 				return
 			}
-			_, _ = c.CompleteTask(context.Background(), t.TaskID, t.TaskToken, out, reqOpts)
-		}(task)
+			if _, cErr := c.CompleteTask(reportCtx, t.TaskID, t.TaskToken, out, reportOpts); cErr != nil && cfg.OnError != nil {
+				cfg.OnError(cErr)
+			}
+		}(task, taskCtx, cancelTask)
 	}
 }
 
-func strVal(v any) string {
-	s, _ := v.(string)
-	return s
+func sleepWithJitter(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	jittered := time.Duration(rand.Int63n(int64(d) + 1))
+	timer := time.NewTimer(jittered)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+func minDuration(a, b time.Duration) time.Duration {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func maxDuration(a, b time.Duration) time.Duration {
+	if a > b {
+		return a
+	}
+	return b
 }
