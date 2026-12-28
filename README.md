@@ -1,3 +1,11 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/svg/netivot-lockup-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/brand/svg/netivot-lockup-light.svg" />
+    <img alt="Netivot — PostgreSQL-Native Declarative Saga Engine" src="docs/brand/png/netivot-lockup-dark.png" width="340" />
+  </picture>
+</p>
+
 # Netivot — PostgreSQL-Native Declarative Saga Engine
 
 A lightweight, CNCF-aligned **Saga Execution Coordinator (SEC)** built with **Kotlin 2.1+**, **Ktor 3.x**, **PostgreSQL 16**, and **CEL (Common Expression Language)**, following Clean Architecture and formal TLA+ verification.

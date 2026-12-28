@@ -5,6 +5,7 @@ import { themes as prismThemes } from 'prism-react-renderer';
 const config = {
   title: 'Netivot',
   tagline: 'PostgreSQL-Native Declarative Saga Execution Coordinator',
+  favicon: 'img/favicon.ico',
   url: 'https://netivot-io.github.io',
   baseUrl: process.env.DOCUSAURUS_BASE_URL || '/',
   organizationName: 'netivot-io',
@@ -54,6 +55,10 @@ const config = {
       },
       navbar: {
         title: 'Netivot',
+        logo: {
+          alt: 'Netivot Logo',
+          src: 'img/netivot-logo.svg',
+        },
         items: [
           {
             type: 'docSidebar',

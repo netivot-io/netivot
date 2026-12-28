@@ -20,6 +20,7 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.request.receiveText
 import io.ktor.server.response.respond
+import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.Route
 import io.ktor.server.routing.get
@@ -277,15 +278,17 @@ fun Route.adminRoutes(
         val (resourcePath, contentType) = when (file) {
             "tailwind.min.css" -> "admin/assets/tailwind.min.css" to ContentType.Text.CSS
             "mermaid.min.js" -> "admin/assets/mermaid.min.js" to ContentType.Application.JavaScript
+            "favicon.ico" -> "admin/assets/favicon.ico" to ContentType.Image.XIcon
+            "netivot-icon-64x64.png" -> "admin/assets/netivot-icon-64x64.png" to ContentType.Image.PNG
+            "netivot-logo.svg" -> "admin/assets/netivot-logo.svg" to ContentType.Image.SVG
             else -> return@get call.respond(HttpStatusCode.NotFound)
         }
-        val content = Thread.currentThread().contextClassLoader
+        val bytes = Thread.currentThread().contextClassLoader
             .getResourceAsStream(resourcePath)
-            ?.bufferedReader(Charsets.UTF_8)
-            ?.use { it.readText() }
+            ?.use { it.readBytes() }
             ?: return@get call.respond(HttpStatusCode.NotFound)
         call.response.headers.append(io.ktor.http.HttpHeaders.CacheControl, "public, max-age=3600")
-        call.respondText(content, contentType)
+        call.respondBytes(bytes, contentType)
     }
 }
 
