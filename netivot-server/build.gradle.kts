@@ -12,19 +12,19 @@ application {
     mainClass.set("com.sec.ApplicationKt")
 }
 
-val ktorVersion = "3.6.2"
+val ktorVersion = "3.6.3"
 val coroutinesVersion = "1.10.1"
 val flywayVersion = "13.15.0"
 val hikariVersion = "6.2.1"
 val postgresVersion = "42.7.5"
 val micrometerVersion = "1.14.4"
-val otelVersion = "1.69.0"
+val otelVersion = "1.69.1"
 val logbackVersion = "1.5.16"
 val junitVersion = "5.11.4"
 val mockkVersion = "1.13.16"
-val testcontainersVersion = "1.20.4"
+val testcontainersVersion = "1.21.4"
 val wiremockVersion = "3.13.3"
-val resilience4jVersion = "2.2.0"
+val resilience4jVersion = "2.4.0"
 val kafkaVersion = "3.9.0"
 val openFeatureVersion = "1.15.1"
 val grpcVersion = "1.68.1"
@@ -35,7 +35,7 @@ dependencies {
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:$coroutinesVersion")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-slf4j:$coroutinesVersion")
-    implementation("net.logstash.logback:logstash-logback-encoder:8.0")
+    implementation("net.logstash.logback:logstash-logback-encoder:9.0")
 
     // Ktor Server (Netty)
     implementation("io.ktor:ktor-server-core-jvm:$ktorVersion")
